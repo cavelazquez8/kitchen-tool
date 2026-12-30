@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, memo } from 'react';
 
 function inline(text: string) {
   return text.split(/(\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|\*\*[^*\n]+\*\*)/g).map((part, index) => {
@@ -53,7 +53,7 @@ function blocks(text: string): Block[] {
 }
 
 /** Render the small formatting vocabulary used in conversation without inserting HTML. */
-export function ConversationText({ text }: { text: string }) {
+export const ConversationText = memo(function ConversationText({ text }: { text: string }) {
   return (
     <div className="conversation-text">
       {blocks(text).map(({ kind, lines, start }, index) => {
@@ -70,4 +70,4 @@ export function ConversationText({ text }: { text: string }) {
       })}
     </div>
   );
-}
+});

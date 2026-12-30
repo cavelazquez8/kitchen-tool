@@ -36,6 +36,9 @@ export function Chat({ inventory, update, onConfigure }: Props) {
   const attached = session?.attachedRecipes ?? [];
   const sharing = sharesKitchen(session);
   const connected = readAiAddress() !== null;
+  // The question is saved just after an answer starts, and the answer just before it ends.
+  // Between those moments the last saved turn is the question being answered.
+  const answering = activity.busy && history.at(-1)?.role === 'user';
   const [message, setMessage] = useState(session?.draft ?? '');
   const [saveError, setSaveError] = useState('');
   const [clearing, setClearing] = useState(false);
@@ -43,6 +46,8 @@ export function Chat({ inventory, update, onConfigure }: Props) {
   const end = useRef<HTMLDivElement>(null);
   const turns = useRef<HTMLDivElement>(null);
   const following = useRef(false);
+  const questionId = history.filter((turn) => turn.role === 'user').at(-1)?.id;
+  const seen = useRef(new Set(history.map((turn) => turn.id)));
 
   async function save(reducer: InventoryReducer) {
     try {
@@ -68,14 +73,8 @@ export function Chat({ inventory, update, onConfigure }: Props) {
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- save only follows typing
   }, [message]);
-  // Open at the latest turn. While an answer is written, follow it only until the question
-  // reaches the top, so a long recipe can be read from its beginning.
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: 'nearest' });
-  }, []);
-  useEffect(() => {
-    if (!activity.busy) return;
-    following.current = true;
     const release = () => {
       following.current = false;
     };
@@ -85,14 +84,19 @@ export function Chat({ inventory, update, onConfigure }: Props) {
       window.removeEventListener('wheel', release);
       window.removeEventListener('touchmove', release);
     };
-  }, [activity.busy]);
+  }, []);
+  // Bring a new question to the top as its answer fills the page below, so that a long
+  // recipe is read from its beginning. Scrolling by hand takes over.
   useEffect(() => {
-    if (!activity.busy || !following.current) return;
-    const question = turns.current?.querySelectorAll('.chat-turn.user');
-    if ((question?.[question.length - 1]?.getBoundingClientRect().top ?? 0) < 96)
-      following.current = false;
-    else end.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [history.length, activity.busy, activity.text]);
+    if (questionId && !seen.current.has(questionId)) {
+      seen.current.add(questionId);
+      following.current = true;
+    }
+    if (!following.current) return;
+    const questions = turns.current?.querySelectorAll('.chat-turn.user');
+    questions?.[questions.length - 1]?.scrollIntoView?.({ block: 'start' });
+    if (!activity.busy) following.current = false;
+  }, [questionId, activity.busy, activity.text]);
 
   function send(text: string) {
     const address = readAiAddress();
@@ -137,7 +141,7 @@ export function Chat({ inventory, update, onConfigure }: Props) {
             <ConversationText text={turn.text} />
           </div>
         ))}
-        {activity.busy && activity.text && (
+        {answering && activity.text && (
           <div className="chat-turn assistant">
             <ConversationText text={activity.text} />
           </div>
@@ -261,6 +265,8 @@ export function Chat({ inventory, update, onConfigure }: Props) {
                 chatHistory: [],
                 assistantSession: {
                   ...emptyAssistantSession(),
+                  // Recipe cards from earlier versions have no screen but stay in backups.
+                  recipes: state.assistantSession?.recipes ?? [],
                   inventoryContext: {
                     mode: sharesKitchen(state.assistantSession) ? 'all' : 'none',
                     productIds: [],

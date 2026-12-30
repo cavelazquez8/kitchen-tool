@@ -20,7 +20,8 @@ test('connects once in Settings, chats with the kitchen included, and keeps the 
   );
   await page.route(`${address}/chat`, (route) => {
     requests.push(route.request().postDataJSON());
-    const events = ['Make **fried rice**.', '\n\n- 2 eggs'].map(
+    const long = Array.from({ length: 40 }, (_, index) => `\n${index + 1}. Stir once more.`);
+    const events = ['Make **fried rice**.', ...long].map(
       (content) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`,
     );
     return route.fulfill({
@@ -79,6 +80,12 @@ test('connects once in Settings, chats with the kitchen included, and keeps the 
   );
   for (const control of [message, page.getByRole('button', { name: 'Send', exact: true })])
     expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+
+  // The next question must come into view even after an answer longer than the screen.
+  await message.fill('And for dessert?');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.locator('.chat-turn.assistant')).toHaveCount(2);
+  await expect(page.locator('.chat-turn.user').last()).toBeInViewport();
 
   await page.reload();
   expect(await page.evaluate(() => localStorage.getItem('mise.gemini.connection.v1'))).toBeNull();

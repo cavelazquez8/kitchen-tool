@@ -96,7 +96,8 @@ export async function checkAi(address: string): Promise<string> {
   try {
     response = await fetch(`${address}/health`, {
       cache: 'no-store',
-      signal: AbortSignal.timeout(10_000),
+      // Long enough to read and answer a browser's first local-network prompt.
+      signal: AbortSignal.timeout(60_000),
     });
   } catch {
     throw new LocalAiError(UNREACHABLE);

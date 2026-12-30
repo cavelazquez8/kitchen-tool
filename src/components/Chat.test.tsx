@@ -69,7 +69,18 @@ describe('chat', () => {
 
   it('leaves the kitchen out when asked to, including in the next chat', async () => {
     vi.mocked(askAi).mockResolvedValue('Sure.');
-    open();
+    const card = {
+      id: 'ai:old',
+      title: 'Old suggestion',
+      servings: 2,
+      ingredients: [{ name: 'Eggs', quantity: 2, unit: 'each' as const }],
+      steps: ['Cook.'],
+      source: { type: 'ai' as const },
+    };
+    const { repository } = open({
+      ...stocked,
+      assistantSession: { recipes: [card], attachedRecipes: [], draft: '', mode: 'discover' },
+    });
     const user = userEvent.setup();
     await user.click(screen.getByRole('checkbox', { name: 'Include my kitchen' }));
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'One');
@@ -80,6 +91,7 @@ describe('chat', () => {
     await user.click(screen.getAllByRole('button', { name: 'New chat' }).at(-1)!);
     await waitFor(() => expect(screen.queryByText('Sure.')).not.toBeInTheDocument());
     expect(screen.getByRole('checkbox', { name: 'Include my kitchen' })).not.toBeChecked();
+    expect(repository.getSnapshot().state.assistantSession?.recipes).toEqual([card]);
   });
 
   it('returns the question for another try after a failure, without repeating it', async () => {

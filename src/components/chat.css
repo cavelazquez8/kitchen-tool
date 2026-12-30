@@ -37,6 +37,7 @@
   overflow-wrap: anywhere;
 }
 .chat-turn.user {
+  scroll-margin-top: 72px;
   align-self: flex-end;
   max-width: 85%;
   padding: 10px 14px;
