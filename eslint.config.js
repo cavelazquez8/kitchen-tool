@@ -8,8 +8,6 @@ export default tseslint.config(
   {
     ignores: [
       'dist',
-      'server/dist',
-      'public/mise-gemini-worker.js',
       'coverage',
       'playwright-report',
       'test-results',

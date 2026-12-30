@@ -134,15 +134,16 @@ export async function buildProfileBackup(
   for (const scan of backup.inventory.bodyScans ?? []) {
     if (!scan.file) continue;
     const blob = await store.read(scan.file.id);
-    if (!blob)
-      throw new Error(
-        `The original for “${scan.name}” is missing from this browser. Reattach the file or remove that report before exporting.`,
-      );
-    const mimeType = await validateBodyScanFile(blob, scan.file.name);
-    if (blob.size !== scan.file.size || mimeType !== scan.file.mimeType)
-      throw new Error(
-        `The original for “${scan.name}” does not match its saved record. Reattach the file before exporting.`,
-      );
+    const mimeType = blob && (await validateBodyScanFile(blob, scan.file.name).catch(() => null));
+    if (!blob || blob.size !== scan.file.size || mimeType !== scan.file.mimeType) {
+      // There is no longer a screen for repairing a report, so keep its text and carry on:
+      // one lost original must never stop the whole kitchen from being backed up.
+      const name = scan.file.name;
+      delete scan.file;
+      if (!scan.text.trim() && !scan.readings?.length)
+        scan.text = `The original file (${name}) was no longer in this browser.`;
+      continue;
+    }
     documents.push({ ...scan.file, data: encodeBytes(await readBlobBytes(blob)) });
   }
   return { ...backup, ...(documents.length ? { documents } : {}) };

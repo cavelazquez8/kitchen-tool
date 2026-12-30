@@ -2,11 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
-  ExternalLink,
+  MessageCircle,
   Plus,
   Search,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   Upload,
   X,
@@ -28,27 +27,13 @@ import {
 import { canonicalIngredientName } from '../recipes/identity';
 import { loadLocalRecipes, recipeFacets } from '../recipes/localLibrary';
 import { discoverRecipes, searchRecipes } from '../recipes/library';
-import { searchRecipeProviders } from '../recipes/providerClient';
-import { RECIPE_PROVIDER_INFO, type RecipeProviderSearch } from '../recipes/providers';
-import { readGeminiConnection } from '../ai/client';
 import { Choice } from './Choice';
 import { MatchBadge } from './MatchBadge';
 import { Modal } from './Modal';
-import './recipeProviders.css';
 import './recipeBrowser.css';
 
 const PAGE_SIZE = 24;
-type OnlineSource = Exclude<BrowseSource, 'library'>;
-type SourceResults = {
-  source: OnlineSource;
-  scope: string;
-  recipes: Recipe[];
-  page: number;
-  hasMore: boolean;
-  search?: RecipeProviderSearch;
-  expiresAt?: number;
-  warnings: string[];
-};
+type SourceResults = { scope: string; recipes: Recipe[] };
 const sourceLabels = {
   themealdb: 'TheMealDB',
   wikibooks: 'Wikibooks Cookbook',
@@ -83,8 +68,8 @@ function RecipeCard({
   saved,
   onOpen,
   onSave,
-  onAddToGemini,
-  inGeminiContext,
+  onDiscuss,
+  attached,
   onRemoveSaved,
   showMatches,
 }: {
@@ -92,8 +77,8 @@ function RecipeCard({
   saved: boolean;
   onOpen: () => void;
   onSave: () => void;
-  onAddToGemini: () => void;
-  inGeminiContext: boolean;
+  onDiscuss: () => void;
+  attached: boolean;
   onRemoveSaved?: () => void;
   showMatches: boolean;
 }) {
@@ -108,7 +93,9 @@ function RecipeCard({
         </button>
         <p>{availabilitySummary(match, showMatches)}</p>
         <small>
-          {recipe.source.name ?? sourceLabels[recipe.source.type]}
+          {recipe.source.type === 'ai'
+            ? sourceLabels.ai
+            : (recipe.source.name ?? sourceLabels[recipe.source.type])}
           {recipe.category ? ` · ${recipe.category}` : ''}
           {recipe.servings ? ` · ${recipe.servings} servings` : ' · Yield not recorded'}
         </small>
@@ -126,8 +113,8 @@ function RecipeCard({
           </button>
         </div>
         <div className="recipe-card-secondary-actions">
-          <button className="text-button" disabled={inGeminiContext} onClick={onAddToGemini}>
-            <Sparkles size={15} /> {inGeminiContext ? 'Added to Gemini' : 'Add to Gemini'}
+          <button className="text-button" onClick={onDiscuss}>
+            <MessageCircle size={15} /> {attached ? 'In your chat' : 'Ask about this'}
           </button>
           {onRemoveSaved && (
             <button
@@ -146,34 +133,24 @@ function RecipeCard({
 
 export function RecipeBrowser({
   inventory,
-  relevant,
-  selectedBatchIds,
-  useSelection,
-  onUseSelectionChange,
   onOpen,
   onSave,
   onRemoveSaved,
-  onAddToGemini,
-  geminiRecipeIds,
+  onDiscuss,
+  attachedIds,
   onImport,
   onNew,
-  onConfigure,
   savedReveal,
   onSavedRevealHandled,
 }: {
   inventory: InventoryState;
-  relevant: InventoryState;
-  selectedBatchIds: readonly string[];
-  useSelection: boolean;
-  onUseSelectionChange: (enabled: boolean) => void;
   onOpen: (recipe: Recipe) => void;
   onSave: (recipe: Recipe) => void;
   onRemoveSaved: (recipe: Recipe) => void;
-  onAddToGemini: (recipe: Recipe) => void;
-  geminiRecipeIds: readonly string[];
+  onDiscuss: (recipe: Recipe) => void;
+  attachedIds: readonly string[];
   onImport: () => void;
   onNew: () => void;
-  onConfigure: () => void;
   savedReveal: Recipe | null;
   onSavedRevealHandled: () => void;
 }) {
@@ -191,20 +168,19 @@ export function RecipeBrowser({
   const [online, setOnline] = useState<SourceResults | null>(null);
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState('');
-  const [startIngredient, setStartIngredient] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const localRequest = useRef(0);
   const operation = useRef<{ scope: string; controller: AbortController } | null>(null);
   const saved = useMemo(() => inventory.recipes ?? [], [inventory.recipes]);
   const ingredients = useMemo(() => {
     const active = new Set(
-      relevant.batches
+      inventory.batches
         .filter((batch) => batch.quantity !== 0 && batch.stapleStatus !== 'empty')
         .map((batch) => batch.productId),
     );
     return [
       ...new Set(
-        relevant.products
+        inventory.products
           .filter((product) => active.has(product.id) && !product.isStaple)
           .map((product) => canonicalIngredientName(product.ingredientName ?? product.name))
           .filter(Boolean),
@@ -212,16 +188,11 @@ export function RecipeBrowser({
     ]
       .sort()
       .slice(0, 60);
-  }, [relevant]);
-  const spoonacularIngredient = ingredients.includes(startIngredient)
-    ? startIngredient
-    : (ingredients[0] ?? '');
-  const searchIngredients =
-    source === 'spoonacular' ? (spoonacularIngredient ? [spoonacularIngredient] : []) : ingredients;
-  const scope = requestScopeKey(source, query, query.trim() ? [] : searchIngredients);
+  }, [inventory]);
+  const scope = requestScopeKey(source, query, query.trim() ? [] : ingredients);
   const currentScope = useRef(scope);
   currentScope.current = scope;
-  const results = online?.scope === scope && online.source === source ? online : null;
+  const results = online?.scope === scope ? online : null;
   const rawRecipes = useMemo(
     () =>
       source === 'library'
@@ -244,7 +215,7 @@ export function RecipeBrowser({
   const facets = useMemo(() => recipeFacets(collectionRecipes), [collectionRecipes]);
   const matches = useMemo(
     () =>
-      browseRecipes(collectionRecipes, relevant, {
+      browseRecipes(collectionRecipes, inventory, {
         query: source === 'library' ? query : '',
         category,
         cuisine,
@@ -252,10 +223,9 @@ export function RecipeBrowser({
         prioritizeExpiration: prioritize,
         savedIds: saved.map((recipe) => recipe.id),
       }),
-    [source, collectionRecipes, relevant, query, category, cuisine, order, prioritize, saved],
+    [source, collectionRecipes, inventory, query, category, cuisine, order, prioritize, saved],
   );
   const sourceName = recipeSourceName(source);
-  const provider = RECIPE_PROVIDER_INFO.find((item) => item.id === source);
   const resetOnline = useCallback(() => {
     operation.current?.controller.abort();
     operation.current = null;
@@ -295,18 +265,6 @@ export function RecipeBrowser({
     setOnline((current) => (current?.scope === scope ? current : null));
   }, [scope]);
   useEffect(() => {
-    if (!results?.expiresAt) return;
-    const expire = () => {
-      if (results.expiresAt! <= Date.now()) resetOnline();
-    };
-    const timeout = window.setTimeout(expire, Math.max(0, results.expiresAt - Date.now()));
-    document.addEventListener('visibilitychange', expire);
-    return () => {
-      window.clearTimeout(timeout);
-      document.removeEventListener('visibilitychange', expire);
-    };
-  }, [results, resetOnline]);
-  useEffect(() => {
     if (!savedReveal) return;
     // Saving an online result keeps its search and page; new personal imports reveal the saved library.
     if (source === 'library' || !savedReveal.id.startsWith(`${source}:`)) {
@@ -338,8 +296,7 @@ export function RecipeBrowser({
     setVisibleCount(PAGE_SIZE);
   }
   function changeQuery(next: string) {
-    if (requestScopeKey(source, next, next.trim() ? [] : searchIngredients) !== scope)
-      resetOnline();
+    if (requestScopeKey(source, next, next.trim() ? [] : ingredients) !== scope) resetOnline();
     setQuery(next);
     setVisibleCount(PAGE_SIZE);
   }
@@ -348,7 +305,6 @@ export function RecipeBrowser({
     setCuisine('');
     setCollection('all');
     setPrioritize(false);
-    onUseSelectionChange(false);
     setVisibleCount(PAGE_SIZE);
   }
   function showLoadedRecipes() {
@@ -357,18 +313,10 @@ export function RecipeBrowser({
     setCollection('all');
     setVisibleCount(PAGE_SIZE);
   }
-  async function searchOnline(nextPage = false) {
+  async function searchOnline() {
     if (source === 'library' || operation.current) return;
-    const previous = nextPage ? results : null;
-    if (nextPage && (!previous?.hasMore || previous.scope !== scope)) return;
     if (!query.trim() && !ingredients.length) {
       setOnlineError('Type a dish or ingredient, or add groceries to search with your kitchen.');
-      return;
-    }
-    const connection = source === 'themealdb' ? null : readGeminiConnection();
-    if (source !== 'themealdb' && !connection) {
-      setOnlineError('Connect your recipe sources in Settings, then try this search.');
-      onConfigure();
       return;
     }
     const request = { scope, controller: new AbortController() };
@@ -376,52 +324,20 @@ export function RecipeBrowser({
     const timer = window.setTimeout(() => request.controller.abort(), 25_000);
     setOnlineBusy(true);
     setOnlineError('');
-    if (!nextPage) {
-      setOnline(null);
-      setVisibleCount(PAGE_SIZE);
-    }
+    setOnline(null);
+    setVisibleCount(PAGE_SIZE);
     const valid = () =>
       operation.current === request &&
       currentScope.current === request.scope &&
       !request.controller.signal.aborted;
     try {
-      let next: SourceResults;
-      if (source === 'themealdb') {
-        // The outer deadline and cancellation cover every bounded discovery request.
-        const fetcher: typeof fetch = (input, init) =>
-          fetch(input, { ...init, signal: request.controller.signal });
-        const recipes = query.trim()
-          ? await searchRecipes(query.trim(), fetcher)
-          : await discoverRecipes(relevant, fetcher);
-        next = { source, scope: request.scope, recipes, page: 1, hasMore: false, warnings: [] };
-      } else {
-        const input: RecipeProviderSearch = previous?.search
-          ? { ...previous.search, page: previous.page + 1 }
-          : {
-              provider: source,
-              query: query.trim(),
-              ...(!query.trim() ? { ingredients: searchIngredients } : {}),
-              page: 1,
-              limit: 10,
-            };
-        const reply = await searchRecipeProviders(connection!, input, request.controller.signal);
-        next = {
-          source,
-          scope: request.scope,
-          recipes: previous ? dedupeRecipes(previous.recipes, reply.recipes) : reply.recipes,
-          page: reply.page,
-          hasMore: reply.hasMore,
-          search: input,
-          warnings: [...new Set([...(previous?.warnings ?? []), ...reply.warnings])],
-          ...(reply.expiresAt
-            ? { expiresAt: Math.min(previous?.expiresAt ?? reply.expiresAt, reply.expiresAt) }
-            : {}),
-        };
-      }
-      if (valid()) {
-        setOnline(next);
-        if (nextPage) setVisibleCount((count) => Math.max(count, next.recipes.length));
-      }
+      // The outer deadline and cancellation cover every bounded discovery request.
+      const fetcher: typeof fetch = (input, init) =>
+        fetch(input, { ...init, signal: request.controller.signal });
+      const recipes = query.trim()
+        ? await searchRecipes(query.trim(), fetcher)
+        : await discoverRecipes(inventory, fetcher);
+      if (valid()) setOnline({ scope: request.scope, recipes });
     } catch (error) {
       if (operation.current === request && currentScope.current === request.scope)
         setOnlineError(
@@ -454,20 +370,15 @@ export function RecipeBrowser({
     ...(prioritize
       ? [{ id: 'expiry', label: 'Use expiring first', clear: () => setPrioritize(false) }]
       : []),
-    ...(useSelection && selectedBatchIds.length > 0
-      ? [{ id: 'selection', label: 'Selected inventory', clear: () => onUseSelectionChange(false) }]
-      : []),
   ];
   const hasFilters = activeFilters.length > 0;
   const showing = Math.min(visibleCount, matches.length);
   let emptyHeading = 'No recipes match these filters.';
-  let emptyDescription =
-    'Try another ingredient, clear the filters, or load more from your chosen source.';
+  let emptyDescription = 'Try another ingredient, or clear the filters.';
   if (source !== 'library') {
     if (onlineError && !results) {
       emptyHeading = 'Search couldn’t finish.';
-      emptyDescription =
-        'The message above explains the problem. Try again or test this source in Settings.';
+      emptyDescription = 'The message above explains the problem. Try again.';
     } else if (!results) {
       emptyHeading = `Ready to search ${sourceName}.`;
       emptyDescription =
@@ -475,11 +386,6 @@ export function RecipeBrowser({
     } else if (results.recipes.length > 0) {
       emptyHeading = 'Your filters hide these recipes.';
       emptyDescription = `${results.recipes.length} recipes were loaded successfully. Show them all to see which ingredients you have and which are missing.`;
-    } else if (results.warnings.some((warning) => warning.includes('omitted'))) {
-      // Older Workers returned a successful empty list after rejecting all provider records.
-      emptyHeading = 'Recipe details couldn’t be read.';
-      emptyDescription =
-        'This source returned recipes, but their details could not be read. Update your Worker from Settings and test the source again.';
     } else {
       emptyHeading = `No recipes found on ${sourceName}.`;
       emptyDescription =
@@ -562,9 +468,7 @@ export function RecipeBrowser({
         </form>
         {source !== 'library' && (
           <p className="recipe-search-hint">
-            {source === 'spoonacular' && !query.trim() && spoonacularIngredient
-              ? `Starts with ${spoonacularIngredient}. Choose Search Spoonacular to load recipes.`
-              : 'Choose Search to load recipes. Filters and sorting use the results already loaded.'}
+            Choose Search to load recipes. Filters and sorting use the results already loaded.
           </p>
         )}
       </div>
@@ -698,19 +602,6 @@ export function RecipeBrowser({
               <span>Prioritize expiring ingredients</span>
             </label>
             <p>Favors recipes using ingredients with a recorded date in the next 3 days.</p>
-            {selectedBatchIds.length > 0 && (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={useSelection}
-                  onChange={(event) => {
-                    onUseSelectionChange(event.target.checked);
-                    setVisibleCount(PAGE_SIZE);
-                  }}
-                />
-                <span>Use only selected inventory</span>
-              </label>
-            )}
           </section>
           <section className="recipe-filter-group" aria-label="Recipe source filter">
             <h3>Recipe source</h3>
@@ -720,43 +611,14 @@ export function RecipeBrowser({
               options={[
                 { value: 'library', label: 'Your collection & community cookbook' },
                 { value: 'themealdb', label: 'TheMealDB' },
-                { value: 'recipeapi', label: 'RecipeAPI.io' },
-                { value: 'spoonacular', label: 'Spoonacular' },
               ]}
               onChange={(value) => changeSource(value as BrowseSource)}
             />
             <p>
               {source === 'library'
                 ? 'Browse your collection or choose All recipes for the built-in cookbook.'
-                : source === 'spoonacular'
-                  ? 'Temporary discovery. Open recipes on their original website.'
-                  : 'Search this source, then save recipes to your collection.'}
+                : 'Search this source, then save recipes to your collection.'}
             </p>
-            {source === 'spoonacular' && !query.trim() && ingredients.length > 1 && (
-              <label className="recipe-filter-field">
-                <span>Start with ingredient</span>
-                <Choice
-                  label="Start with ingredient"
-                  value={spoonacularIngredient}
-                  options={ingredients.map((name) => ({ value: name, label: name }))}
-                  onChange={(value) => {
-                    resetOnline();
-                    setStartIngredient(value);
-                  }}
-                />
-              </label>
-            )}
-            {provider && (
-              <button
-                className="text-button"
-                onClick={() => {
-                  setFiltersOpen(false);
-                  onConfigure();
-                }}
-              >
-                Recipe source settings
-              </button>
-            )}
           </section>
         </div>
         <div className="recipe-filter-footer">
@@ -812,50 +674,24 @@ export function RecipeBrowser({
             {results.recipes.length} recipes loaded · {matches.length} match your filters.
           </p>
         )}
-        {results?.warnings.map((warning) => (
-          <p className="settings-note" key={warning}>
-            {warning}
-          </p>
-        ))}
         <div className="recipe-grid">
-          {matches.slice(0, visibleCount).map((match) =>
-            source === 'spoonacular' ? (
-              <article className="recipe-discovery-card" key={match.recipe.id}>
-                <MatchBadge match={match} />
-                <h3>{match.recipe.title}</h3>
-                <p>{availabilitySummary(match, order === 'most-matches')}</p>
-                {match.recipe.source.attribution && (
-                  <small>{match.recipe.source.attribution}</small>
-                )}
-                {safeLink(match.recipe.source.url) && (
-                  <a
-                    className="button secondary"
-                    href={match.recipe.source.url}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Open original recipe <ExternalLink size={16} />
-                  </a>
-                )}
-              </article>
-            ) : (
-              <RecipeCard
-                key={match.recipe.id}
-                match={match}
-                showMatches={order === 'most-matches'}
-                saved={saved.some((recipe) => recipe.id === match.recipe.id)}
-                onOpen={() => onOpen(match.recipe)}
-                onSave={() => onSave(match.recipe)}
-                onAddToGemini={() => onAddToGemini(match.recipe)}
-                inGeminiContext={geminiRecipeIds.includes(match.recipe.id)}
-                onRemoveSaved={
-                  saved.some((recipe) => recipe.id === match.recipe.id)
-                    ? () => onRemoveSaved(match.recipe)
-                    : undefined
-                }
-              />
-            ),
-          )}
+          {matches.slice(0, visibleCount).map((match) => (
+            <RecipeCard
+              key={match.recipe.id}
+              match={match}
+              showMatches={order === 'most-matches'}
+              saved={saved.some((recipe) => recipe.id === match.recipe.id)}
+              onOpen={() => onOpen(match.recipe)}
+              onSave={() => onSave(match.recipe)}
+              onDiscuss={() => onDiscuss(match.recipe)}
+              attached={attachedIds.includes(match.recipe.id)}
+              onRemoveSaved={
+                saved.some((recipe) => recipe.id === match.recipe.id)
+                  ? () => onRemoveSaved(match.recipe)
+                  : undefined
+              }
+            />
+          ))}
         </div>
         {visibleCount < matches.length && (
           <div className="library-more">
@@ -867,28 +703,6 @@ export function RecipeBrowser({
             </button>
             <small>{matches.length - visibleCount} more matching recipes</small>
           </div>
-        )}
-        {source !== 'library' && results?.hasMore && (
-          <div className="library-more">
-            <button
-              className="button secondary"
-              disabled={onlineBusy}
-              onClick={() => void searchOnline(true)}
-            >
-              {onlineBusy ? 'Loading…' : `Load more from ${sourceName}`}
-            </button>
-            <small>Find more recipes from this search.</small>
-          </div>
-        )}
-        {source === 'spoonacular' && results && (
-          <a
-            className="recipe-loaded-note"
-            href="https://spoonacular.com/food-api"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Powered by Spoonacular · Temporary online discovery
-          </a>
         )}
         {!matches.length && !(source === 'library' ? localBusy : onlineBusy) && (
           <div className="empty-state compact">

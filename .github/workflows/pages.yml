@@ -1,7 +1,6 @@
 name: Publish to GitHub Pages
 
-# Publishes the static app after lint, type checks, unit tests, the build, and the Worker
-# runtime test pass. Browser tests run separately in delivery.yml.
+# Publishes the static app after lint, type checks, unit tests, and the build pass. Browser tests run separately in delivery.yml.
 on:
   push:
     branches: [main]
@@ -23,13 +22,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            server/package-lock.json
       - id: pages
         uses: actions/configure-pages@v5
       - run: npm ci
-      - run: npm ci --prefix server
       - run: npm run check
         env:
           BASE_PATH: ${{ steps.pages.outputs.base_path }}

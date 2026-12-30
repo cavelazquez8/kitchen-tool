@@ -13,11 +13,7 @@ import './inventory-polish.css';
 export interface InventoryListProps {
   groups: InventoryGroup[];
   expanded: string | null;
-  selected: string[];
-  /** Row checkboxes appear while choosing items, and whenever something is selected. */
-  selectable: boolean;
   onToggleGroup: (id: string) => void;
-  onToggleSelected: (group: InventoryGroup) => void;
   onEdit: (batch: Batch, product: Product) => void;
   onUse: (batch: Batch) => void;
   onDeduct: (batch: Batch) => void;
@@ -28,10 +24,7 @@ export interface InventoryListProps {
 export function InventoryList({
   groups,
   expanded,
-  selected,
-  selectable,
   onToggleGroup,
-  onToggleSelected,
   onEdit,
   onUse,
   onDeduct,
@@ -102,17 +95,6 @@ export function InventoryList({
                     className={`inventory-group ${expanded === group.id ? 'expanded' : ''}`}
                   >
                     <div className="inventory-row">
-                      {selectable && (
-                        <label className="checkbox-hit">
-                          <input
-                            className="item-checkbox"
-                            type="checkbox"
-                            aria-label={`Select ${group.product.name} in ${LOCATION_LABELS[storage]}`}
-                            checked={group.batches.every((batch) => selected.includes(batch.id))}
-                            onChange={() => onToggleSelected(group)}
-                          />
-                        </label>
-                      )}
                       <div className="item-main">
                         <button
                           className="item-summary"

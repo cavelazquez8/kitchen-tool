@@ -3,7 +3,7 @@ import { searchLocalRecipes } from './localLibrary';
 import { rankRecipes, type RecipeMatch } from './matching';
 import type { Recipe } from './types';
 
-export type BrowseSource = 'library' | 'themealdb' | 'recipeapi' | 'spoonacular';
+export type BrowseSource = 'library' | 'themealdb';
 export type BrowseFilter = 'all' | 'ready' | 'close' | 'saved';
 export type BrowseOrder = 'kitchen' | 'browse' | 'fewest-short' | 'most-matches';
 export type RecipeCollection = 'all' | 'saved' | 'imported' | 'manual' | 'ai';
@@ -118,12 +118,7 @@ export function dedupeRecipes(...lists: readonly (readonly Recipe[])[]): Recipe[
 }
 
 export function recipeSourceName(source: BrowseSource): string {
-  return {
-    library: 'Your cookbook',
-    themealdb: 'TheMealDB',
-    recipeapi: 'RecipeAPI.io',
-    spoonacular: 'Spoonacular',
-  }[source];
+  return { library: 'Your cookbook', themealdb: 'TheMealDB' }[source];
 }
 
 function normalizedRequestText(value: string): string {

@@ -1,10 +1,9 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { saveGeminiConnection } from '../ai/client';
 import type { InventoryState } from '../domain/types';
 import { loadLocalRecipes } from '../recipes/localLibrary';
-import { searchRecipeProviders } from '../recipes/providerClient';
+import { searchRecipes } from '../recipes/library';
 import type { Recipe } from '../recipes/types';
 import { RecipeBrowser } from './RecipeBrowser';
 
@@ -12,7 +11,7 @@ vi.mock('../recipes/localLibrary', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../recipes/localLibrary')>()),
   loadLocalRecipes: vi.fn().mockResolvedValue([]),
 }));
-vi.mock('../recipes/providerClient', () => ({ searchRecipeProviders: vi.fn() }));
+vi.mock('../recipes/library', () => ({ searchRecipes: vi.fn(), discoverRecipes: vi.fn() }));
 
 function recipe(id: string, title: string, ingredients: Recipe['ingredients']): Recipe {
   return {
@@ -72,18 +71,13 @@ function inventory(): InventoryState {
 function props(kitchen = inventory()) {
   return {
     inventory: kitchen,
-    relevant: kitchen,
-    selectedBatchIds: [],
-    useSelection: false,
-    onUseSelectionChange: vi.fn(),
     onOpen: vi.fn(),
     onSave: vi.fn(),
     onRemoveSaved: vi.fn(),
-    onAddToGemini: vi.fn(),
-    geminiRecipeIds: [],
+    onDiscuss: vi.fn(),
+    attachedIds: [],
     onImport: vi.fn(),
     onNew: vi.fn(),
-    onConfigure: vi.fn(),
     savedReveal: null,
     onSavedRevealHandled: vi.fn(),
   };
@@ -110,7 +104,7 @@ async function chooseFilter(
 
 beforeEach(() => {
   localStorage.clear();
-  vi.mocked(searchRecipeProviders).mockReset();
+  vi.mocked(searchRecipes).mockReset();
   vi.mocked(loadLocalRecipes).mockResolvedValue([]);
 });
 afterEach(() => {
@@ -158,7 +152,7 @@ describe('recipe matching sorting', () => {
         batch.productId === 'chicken' ? { ...batch, quantity: 700 } : batch,
       ),
     };
-    rerender(<RecipeBrowser {...initial} inventory={updated} relevant={updated} />);
+    rerender(<RecipeBrowser {...initial} inventory={updated} />);
     expect(cardTitles(container)).toEqual([
       'Alpha dinner',
       'Bravo dinner',
@@ -173,32 +167,24 @@ describe('recipe matching sorting', () => {
       'Yankee dinner',
       'Zulu dinner',
     ]);
-    expect(searchRecipeProviders).not.toHaveBeenCalled();
+    expect(searchRecipes).not.toHaveBeenCalled();
   });
 
   it('reorders loaded online recipes without a second search or changing the results count', async () => {
     const online = recipes.map((item) => ({
       ...item,
-      id: `recipeapi:${item.id}`,
-      source: { type: 'imported' as const, name: 'RecipeAPI.io' },
+      id: `themealdb:${item.id}`,
+      source: { type: 'themealdb' as const },
     }));
-    vi.mocked(searchRecipeProviders).mockResolvedValue({
-      provider: 'recipeapi',
-      storage: 'personal',
-      recipes: online,
-      page: 1,
-      hasMore: false,
-      warnings: [],
-    });
-    saveGeminiConnection({ url: 'https://mise.example.workers.dev', token: 'a'.repeat(43) });
+    vi.mocked(searchRecipes).mockResolvedValue(online);
     const user = userEvent.setup();
     const { container } = render(<RecipeBrowser {...props()} />);
     await screen.findByText(/Showing 4 of 4 recipes/);
-    await chooseFilter(user, 'Recipe source', 'RecipeAPI.io');
+    await chooseFilter(user, 'Recipe source', 'TheMealDB');
     await user.type(screen.getByRole('textbox', { name: 'Find recipes' }), 'dinner');
-    await user.click(screen.getByRole('button', { name: 'Search RecipeAPI.io' }));
+    await user.click(screen.getByRole('button', { name: 'Search TheMealDB' }));
     await screen.findByText('4 recipes loaded · 4 match your filters.');
-    expect(searchRecipeProviders).toHaveBeenCalledOnce();
+    expect(searchRecipes).toHaveBeenCalledOnce();
     await choose(user, 'Sort by', 'Most matches');
     expect(cardTitles(container)).toEqual([
       'Alpha dinner',
@@ -206,8 +192,8 @@ describe('recipe matching sorting', () => {
       'Yankee dinner',
       'Bravo dinner',
     ]);
-    expect(screen.getByText(/Showing 4 of 4 recipes · RecipeAPI.io/)).toBeVisible();
-    expect(searchRecipeProviders).toHaveBeenCalledOnce();
+    expect(screen.getByText(/Showing 4 of 4 recipes · TheMealDB/)).toBeVisible();
+    expect(searchRecipes).toHaveBeenCalledOnce();
   });
 
   it('applies drawer filters live, removes them individually, and clears filters without losing the search or sort', async () => {
@@ -242,33 +228,25 @@ describe('recipe matching sorting', () => {
     expect(screen.getByRole('combobox', { name: 'Sort by' })).toHaveTextContent('Most matches');
     expect(screen.getByRole('button', { name: 'Filters' })).toBeVisible();
     expect(screen.queryByRole('group', { name: 'Active recipe filters' })).not.toBeInTheDocument();
-    expect(searchRecipeProviders).not.toHaveBeenCalled();
+    expect(searchRecipes).not.toHaveBeenCalled();
   });
 
   it('keeps online source and loaded results when Clear all removes category filters', async () => {
-    vi.mocked(searchRecipeProviders).mockResolvedValue({
-      provider: 'recipeapi',
-      storage: 'personal',
-      recipes,
-      page: 1,
-      hasMore: false,
-      warnings: [],
-    });
-    saveGeminiConnection({ url: 'https://mise.example.workers.dev', token: 'a'.repeat(43) });
+    vi.mocked(searchRecipes).mockResolvedValue(recipes);
     const user = userEvent.setup();
     render(<RecipeBrowser {...props()} />);
     await screen.findByText(/Showing 4 of 4 recipes/);
-    await chooseFilter(user, 'Recipe source', 'RecipeAPI.io');
+    await chooseFilter(user, 'Recipe source', 'TheMealDB');
     await user.type(screen.getByRole('textbox', { name: 'Find recipes' }), 'dinner');
-    await user.click(screen.getByRole('button', { name: 'Search RecipeAPI.io' }));
+    await user.click(screen.getByRole('button', { name: 'Search TheMealDB' }));
     await screen.findByText('4 recipes loaded · 4 match your filters.');
     await chooseFilter(user, 'Recipe category', 'Soup');
     expect(screen.getByText('4 recipes loaded · 1 match your filters.')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Clear all' }));
     expect(screen.getByRole('textbox', { name: 'Find recipes' })).toHaveValue('dinner');
-    expect(screen.getByRole('button', { name: 'Search RecipeAPI.io' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Search TheMealDB' })).toBeVisible();
     expect(screen.getByText('4 recipes loaded · 4 match your filters.')).toBeVisible();
-    expect(searchRecipeProviders).toHaveBeenCalledOnce();
+    expect(searchRecipes).toHaveBeenCalledOnce();
   });
 
   it('offers the community cookbook when Saved recipes is empty and retains attribution', async () => {
@@ -292,6 +270,6 @@ describe('recipe matching sorting', () => {
       'href',
       'https://creativecommons.org/licenses/by-sa/4.0/',
     );
-    expect(searchRecipeProviders).not.toHaveBeenCalled();
+    expect(searchRecipes).not.toHaveBeenCalled();
   });
 });

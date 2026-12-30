@@ -12,7 +12,5 @@ playwright-report/
 *.tsbuildinfo
 service-account*.json
 
-.dev.vars*
-.wrangler/
+__pycache__/
 
-public/mise-gemini-worker.js

@@ -1,5 +1,6 @@
 import { defineConfig } from '@playwright/test';
 
+// A port of its own, so a different project's dev server is never tested by mistake.
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
@@ -8,7 +9,7 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   reporter: process.env.CI ? 'github' : 'list',
   use: {
-    baseURL: 'http://127.0.0.1:5173',
+    baseURL: 'http://127.0.0.1:5187',
     browserName: 'chromium',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
@@ -25,8 +26,8 @@ export default defineConfig({
     { name: 'desktop', use: { viewport: { width: 1440, height: 960 } } },
   ],
   webServer: {
-    command: 'npm run dev -- --host 127.0.0.1',
-    url: 'http://127.0.0.1:5173',
+    command: 'npm run dev -- --host 127.0.0.1 --port 5187 --strictPort',
+    url: 'http://127.0.0.1:5187',
     reuseExistingServer: !process.env.CI,
     timeout: 30_000,
   },

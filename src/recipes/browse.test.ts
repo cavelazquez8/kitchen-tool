@@ -513,29 +513,27 @@ describe('personal recipe collections', () => {
 
 describe('recipe search request identity', () => {
   it('recognizes normalized text and ingredient set order without presentation settings', () => {
-    expect(requestScopeKey('recipeapi', '  Chicken   Soup ', ['Rice', ' tomato ', 'rice'])).toBe(
-      requestScopeKey('recipeapi', 'chicken soup', ['Tomato', 'Rice']),
+    expect(requestScopeKey('themealdb', '  Chicken   Soup ', ['Rice', ' tomato ', 'rice'])).toBe(
+      requestScopeKey('themealdb', 'chicken soup', ['Tomato', 'Rice']),
     );
-    expect(requestScopeKey('spoonacular', '', ['Chicken breast', 'Rice'])).toBe(
-      requestScopeKey('spoonacular', '', ['rice', 'chicken  breast']),
+    expect(requestScopeKey('library', '', ['Chicken breast', 'Rice'])).toBe(
+      requestScopeKey('library', '', ['rice', 'chicken  breast']),
     );
   });
 
   it('changes whenever the source, query, or ingredient set changes', () => {
-    const key = requestScopeKey('recipeapi', '', ['Rice']);
-    expect(requestScopeKey('spoonacular', '', ['Rice'])).not.toBe(key);
-    expect(requestScopeKey('recipeapi', 'Rice', ['Rice'])).not.toBe(key);
-    expect(requestScopeKey('recipeapi', '', ['Rice', 'Tomato'])).not.toBe(key);
-    expect(requestScopeKey('recipeapi', '', [])).not.toBe(key);
-    expect(requestScopeKey('recipeapi', 'a,b', ['c'])).not.toBe(
-      requestScopeKey('recipeapi', 'a', ['b,c']),
+    const key = requestScopeKey('themealdb', '', ['Rice']);
+    expect(requestScopeKey('library', '', ['Rice'])).not.toBe(key);
+    expect(requestScopeKey('themealdb', 'Rice', ['Rice'])).not.toBe(key);
+    expect(requestScopeKey('themealdb', '', ['Rice', 'Tomato'])).not.toBe(key);
+    expect(requestScopeKey('themealdb', '', [])).not.toBe(key);
+    expect(requestScopeKey('themealdb', 'a,b', ['c'])).not.toBe(
+      requestScopeKey('themealdb', 'a', ['b,c']),
     );
   });
 
   it('names the selected recipe source directly', () => {
     expect(recipeSourceName('library')).toBe('Your cookbook');
     expect(recipeSourceName('themealdb')).toBe('TheMealDB');
-    expect(recipeSourceName('recipeapi')).toBe('RecipeAPI.io');
-    expect(recipeSourceName('spoonacular')).toBe('Spoonacular');
   });
 });

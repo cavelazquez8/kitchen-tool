@@ -55,7 +55,7 @@ const inventory: InventoryState = {
     },
   ],
 };
-async function navigate(page: Page, name: 'Recipes' | 'Gemini' | 'Shop') {
+async function navigate(page: Page, name: 'Recipes' | 'Shop') {
   const label = name === 'Shop' ? /^(Shop|Shopping list)$/ : new RegExp(`^${name}$`);
   await page.getByRole('button', { name: label }).filter({ visible: true }).first().click();
 }
@@ -64,13 +64,6 @@ test.beforeEach(async ({ page }) => {
     ({ inventoryKey, state }) => {
       if (!localStorage.getItem(inventoryKey))
         localStorage.setItem(inventoryKey, JSON.stringify({ schemaVersion: 1, state }));
-      localStorage.setItem(
-        'mise.gemini.connection.v1',
-        JSON.stringify({
-          url: 'https://mise.example.workers.dev',
-          token: 'test_only_' + 'a'.repeat(40),
-        }),
-      );
     },
     { inventoryKey: key, state: inventory },
   );
@@ -124,48 +117,4 @@ test('removes a saved cookbook recipe while retaining its source in the cookbook
   expect(state.mealPlan).toEqual([]);
   await chooseRecipeFilter(page, 'Recipe collection', 'All recipes');
   await expect(page.getByRole('heading', { name: rice.title, exact: true })).toBeVisible();
-});
-
-test('attaches several recipes to Gemini, sends both, then removes one from later messages', async ({
-  page,
-}) => {
-  const requests: { recipe?: string }[] = [];
-  await page.route('https://mise.example.workers.dev/chat', async (route) => {
-    requests.push(route.request().postDataJSON());
-    await route.fulfill({
-      json: { message: 'Test-only reply to the attached recipes.', recipes: [], warnings: [] },
-    });
-  });
-  await navigate(page, 'Recipes');
-  for (const recipe of [soup, rice]) {
-    const card = page
-      .locator('.recipe-card')
-      .filter({ has: page.getByRole('heading', { name: recipe.title, exact: true }) });
-    await card.getByRole('button', { name: 'Add to Gemini', exact: true }).click();
-    await expect(card.getByRole('button', { name: 'Added to Gemini', exact: true })).toBeDisabled();
-  }
-  await navigate(page, 'Gemini');
-  const context = page.getByLabel('Gemini context', { exact: true });
-  await expect(context).toContainText(soup.title);
-  await expect(context).toContainText(rice.title);
-  const message = page.getByRole('textbox', { name: 'Message Gemini' });
-  await message.fill('Compare these recipes.');
-  await page.getByRole('button', { name: 'Ask Gemini', exact: true }).click();
-  await expect.poll(() => requests.length).toBe(1);
-  expect(requests[0].recipe).toContain(soup.title);
-  expect(requests[0].recipe).toContain('200 g: Carrots');
-  expect(requests[0].recipe).toContain(rice.title);
-  await context.getByRole('button', { name: `Remove ${soup.title} from Gemini context` }).click();
-  await expect(context).not.toContainText(soup.title);
-  await message.fill('Help with the remaining recipe.');
-  await page.getByRole('button', { name: 'Ask Gemini', exact: true }).click();
-  await expect.poll(() => requests.length).toBe(2);
-  expect(requests[1].recipe).not.toContain(soup.title);
-  expect(requests[1].recipe).toContain(rice.title);
-  const state = await page.evaluate(
-    (inventoryKey) => JSON.parse(localStorage.getItem(inventoryKey)!).state,
-    key,
-  );
-  expect(state.recipes).toEqual(inventory.recipes);
-  expect(state.batches).toEqual(inventory.batches);
 });

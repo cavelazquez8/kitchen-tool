@@ -3,7 +3,6 @@ import { createEmptyInventory, isInventoryState, type InventoryState } from '../
 import { buildInventoryBackup } from '../lib/backup';
 import { createLocalRepository } from '../lib/localRepository';
 import type { Recipe } from '../recipes/types';
-import { recipeNutritionKey } from './estimate';
 import type { FoodNutrition } from './types';
 
 const recipe: Recipe = {
@@ -29,7 +28,7 @@ const state = (): InventoryState => ({
   recipeNutrition: [
     {
       recipeId: recipe.id,
-      recipeKey: recipeNutritionKey(recipe),
+      recipeKey: 'fixture-key',
       ingredients: [{ ingredientIndex: 0, food, grams: 100, confirmed: true }],
     },
   ],

@@ -405,29 +405,6 @@ h1 {
   font-size: 12px;
   padding-top: 8px;
 }
-.export-modal {
-  width: min(690px, calc(100vw - 32px));
-}
-.export-options {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  margin-top: -12px;
-  margin-bottom: 10px;
-}
-.export-options > button {
-  margin-left: auto;
-}
-.inline-check {
-  display: flex;
-  gap: 7px;
-  align-items: center;
-  font-size: 12px;
-  color: var(--label-2);
-}
-.inline-check input {
-  accent-color: var(--mint);
-}
 .export-preview {
   width: 100%;
   height: min(410px, 47dvh);
@@ -642,9 +619,6 @@ h1 {
   .settings-modal {
     padding: 24px;
   }
-  .export-options {
-    flex-wrap: wrap;
-  }
 }
 @media (min-width: 640px) and (max-width: 899px) {
   .item-editor {
@@ -800,23 +774,6 @@ h1 {
   font-size: 13px;
   line-height: 1.6;
 }
-.recipe-art {
-  height: 110px;
-  padding: 18px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  color: var(--label-2);
-  background: var(--surface);
-  border-bottom: 1px solid var(--separator);
-}
-.recipe-art span {
-  font-size: 12px;
-  letter-spacing: 0.04em;
-  text-align: center;
-}
 .hub-actions,
 .hub-preferences,
 .hub-section-title,
@@ -837,7 +794,6 @@ h1 {
 }
 .kitchen-hub input:not([type='checkbox']),
 .kitchen-hub textarea,
-.gemini-settings input,
 .recipe-editor input:not([type='checkbox']),
 .recipe-editor textarea {
   width: 100%;
@@ -1066,8 +1022,7 @@ h1 {
   display: grid;
   gap: 20px;
 }
-.recipe-editor label,
-.gemini-settings label {
+.recipe-editor label {
   display: flex;
   flex-direction: column;
   gap: 9px;
@@ -1091,8 +1046,7 @@ h1 {
 }
 .quick-shopping,
 .plan-panel,
-.shopping-panel,
-.assistant-panel {
+.shopping-panel {
   border: 0;
   border-radius: 14px;
   background: var(--surface);
@@ -1191,86 +1145,8 @@ h1 {
   padding: 9px 12px;
   font-size: 12px;
 }
-.assistant-panel {
-  padding: 0;
-  background: none;
-}
-.assistant-intro {
-  padding: 6px 0 22px;
-}
-.assistant-intro svg {
-  color: var(--mint);
-  margin-bottom: 18px;
-}
-.assistant-intro h2 {
-  font-size: 26px;
-  font-weight: 560;
-  letter-spacing: -0.7px;
-}
-.assistant-intro p {
-  max-width: 540px;
-  font-size: 13px;
-  color: var(--label-2);
-  line-height: 1.7;
-  margin-top: 10px;
-}
-.chat-history {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin: 25px 0;
-  max-height: 540px;
-  overflow: auto;
-  scrollbar-width: thin;
-}
-.chat-message {
-  padding: 18px 20px;
-  background: var(--surface-2);
-  border-radius: 17px;
-  max-width: 90%;
-  width: fit-content;
-}
-.chat-message.user {
-  align-self: flex-end;
-  background: var(--surface-3);
-  border-color: var(--separator);
-}
-.chat-message small {
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: 1.4px;
-  color: var(--label-2);
-}
-.chat-message p {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: 14px;
-  line-height: 1.75;
-  margin-top: 9px;
-}
-.chat-composer {
-  display: flex;
-  align-items: end;
-  gap: 12px;
-  margin-top: 20px;
-}
-.chat-composer textarea {
-  flex: 1;
-}
-.ai-recipes {
-  margin: 22px 0;
-}
 .hub-error {
   margin: 20px 0;
-}
-.gemini-settings label {
-  margin: 16px 0;
-}
-.gemini-settings .text-button {
-  margin-right: 16px;
-}
-.gemini-settings .hub-actions {
-  margin: 20px 0 10px;
 }
 .cook-usage {
   display: grid;
@@ -1303,10 +1179,6 @@ h1 {
 @media (max-width: 767px) {
   .kitchen-hub {
     padding-bottom: 15px;
-  }
-  .recipe-art {
-    height: 90px;
-    padding: 12px;
   }
   .hub-search {
     min-width: 0;
@@ -1363,8 +1235,7 @@ h1 {
   }
   .quick-shopping,
   .plan-panel,
-  .shopping-panel,
-  .assistant-panel {
+  .shopping-panel {
     padding: 18px;
     border-radius: 18px;
   }
@@ -1383,17 +1254,6 @@ h1 {
     grid-column: 3;
     grid-row: 1;
   }
-  .chat-composer {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .chat-message {
-    max-width: 96%;
-    padding: 14px;
-  }
-  .assistant-intro h2 {
-    font-size: 23px;
-  }
   .recipe-editor .ingredient-editor-row {
     grid-template-columns: minmax(0, 1fr) 75px 75px 36px;
   }
@@ -1402,22 +1262,6 @@ h1 {
   .recipe-grid {
     grid-template-columns: 1fr;
   }
-}
-
-.gemini-setup {
-  font-size: 12px;
-  color: var(--label-2);
-  line-height: 1.7;
-  margin: 16px 0;
-}
-.gemini-setup summary {
-  cursor: pointer;
-  color: var(--mint);
-  padding: 10px 0;
-}
-.gemini-setup li {
-  margin: 12px 0;
-  overflow-wrap: anywhere;
 }
 .ingredient-editor-row .ingredient-original {
   grid-column: 1/-1;
@@ -1647,12 +1491,6 @@ h1 {
 .filter-chip.active span {
   color: inherit;
 }
-.select-toggle {
-  margin-left: auto;
-  min-height: var(--tap);
-  padding: 0 4px;
-}
-.selection-bar,
 .filter-banner {
   display: flex;
   align-items: center;
@@ -1664,14 +1502,12 @@ h1 {
   font-size: 14px;
   color: var(--label-2);
 }
-.selection-bar > span,
 .filter-banner > span {
   flex: 1;
   display: flex;
   align-items: center;
   gap: 6px;
 }
-.selection-bar button:not(.icon-button),
 .filter-banner button {
   min-height: var(--tap);
   padding: 0 10px;
@@ -2052,9 +1888,6 @@ h1 {
   color: var(--accent);
   font-size: 16px;
 }
-.assistant-panel.mise-conversation {
-  padding: 0;
-}
 
 /* Recipe lists: one flat column */
 .recipe-grid {
@@ -2124,9 +1957,6 @@ h1 {
 .inventory-row > .checkbox-hit {
   width: 36px;
   margin-left: -6px;
-}
-.selection-bar > span {
-  white-space: nowrap;
 }
 .recipe-source a {
   display: inline-flex;

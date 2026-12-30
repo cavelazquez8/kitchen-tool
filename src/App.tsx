@@ -2,11 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   ArrowDownToLine,
-  ArrowRight,
   Check,
   CircleHelp,
   Clipboard,
-  ExternalLink,
+  MessageCircle,
   BookOpen,
   ShoppingCart,
   Undo2,
@@ -15,12 +14,11 @@ import {
   ScanLine,
   Search,
   Settings,
-  Sparkles,
   Trash2,
   Utensils,
   X,
 } from 'lucide-react';
-import type { Batch, InventoryGroup, Product, StorageLocation } from './domain/types';
+import type { Batch, Product, StorageLocation } from './domain/types';
 import { isDateOnly } from './domain/types';
 import {
   addBatch,
@@ -46,9 +44,7 @@ import {
   MAX_PROFILE_BACKUP_BYTES,
   type ProfileBackup,
 } from './profile/backup';
-import { bodyScanContext } from './profile/context';
-import { updateAssistantSession } from './ai/conversation';
-import { ProfileDialog } from './components/ProfileDialog';
+import { forgetCloudAi } from './ai/localAi';
 import { useInventoryRepository } from './lib/useInventoryRepository';
 import { GroceryScannerSession } from './scanner/GroceryScannerSession';
 import { suggestIngredientIdentity } from './recipes/identity';
@@ -61,8 +57,7 @@ import { Autocomplete } from './components/Autocomplete';
 import { Choice } from './components/Choice';
 import { TOOL_CATALOG } from './recipes/catalog';
 import { KitchenHub, type HubPage } from './components/KitchenHub';
-import { GeminiSettings } from './components/GeminiSettings';
-import { RecipeProviderSettings } from './components/RecipeProviderSettings';
+import { AiSettings } from './components/AiSettings';
 
 const locationNames: Record<StorageLocation, string> = {
   fridge: 'Fridge',
@@ -118,28 +113,14 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState('name');
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [selecting, setSelecting] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [draft, setDraft] = useState<ItemDraft>(newDraft);
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
   const [hubSessionRevision, setHubSessionRevision] = useState(0);
-  const attachedBodyScanIds = (inventory.assistantSession?.bodyScanIds ?? []).filter((id) =>
-    inventory.bodyScans?.some((scan) => scan.id === id),
-  );
-  function setAttachedBodyScanIds(ids: string[]) {
-    void repository
-      .update((state) => updateAssistantSession(state, { bodyScanIds: [...new Set(ids)] }))
-      .catch((error: unknown) =>
-        setToast(error instanceof Error ? error.message : 'Could not save the selected reports.'),
-      );
-  }
-  const [exportOpen, setExportOpen] = useState(false);
-  const [exportSelected, setExportSelected] = useState(false);
+  const [copyFallback, setCopyFallback] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
   const scanSaving = useRef(false);
   const [scannerShopping, setScannerShopping] = useState(false);
@@ -159,8 +140,8 @@ export default function App() {
     restore: 1 | -1;
   } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const exportText = useRef<HTMLTextAreaElement>(null);
 
+  useEffect(forgetCloudAi, []);
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(''), 5500);
@@ -202,14 +183,6 @@ export default function App() {
   );
   const soonCount = inventory.batches.filter(isSoon).length;
   const undatedCount = inventory.batches.filter((batch) => !batch.expiresOn).length;
-  const markdown = useMemo(
-    () =>
-      generateMarkdown(inventory, {
-        ...(exportSelected && selected.length ? { batchIds: selected } : {}),
-        includeTools: true,
-      }),
-    [inventory, exportSelected, selected],
-  );
   const currentUsedBatch = inventory.batches.find((batch) => batch.id === usedBatch);
   const currentUsedProduct = inventory.products.find(
     (product) => product.id === currentUsedBatch?.productId,
@@ -287,14 +260,6 @@ export default function App() {
     setDraft(draftFor(batch, product));
     setFormError('');
     setEditor({ kind: 'edit', batchId: batch.id });
-  }
-  function toggleSelected(group: InventoryGroup) {
-    const ids = group.batches.map((batch) => batch.id);
-    setSelected((current) =>
-      ids.every((id) => current.includes(id))
-        ? current.filter((id) => !ids.includes(id))
-        : [...new Set([...current, ...ids])],
-    );
   }
   async function saveItem(event: FormEvent) {
     event.preventDefault();
@@ -411,18 +376,14 @@ export default function App() {
       setBusy(false);
     }
   }
-  async function copyInventory(useSelection = false) {
-    setExportSelected(useSelection);
-    const text = generateMarkdown(inventory, {
-      ...(useSelection && selected.length ? { batchIds: selected } : {}),
-      includeTools: true,
-    });
+  async function copyInventory() {
+    const text = generateMarkdown(inventory);
     try {
       await navigator.clipboard.writeText(text);
-      setToast('Inventory copied. Paste it into your Gemini conversation.');
+      setCopyFallback('');
+      setToast('Inventory copied.');
     } catch {
-      setExportOpen(true);
-      setToast('Select and copy the inventory below.');
+      setCopyFallback(text);
     }
   }
   function download(text: string, filename: string, type: string) {
@@ -453,18 +414,6 @@ export default function App() {
         'application/json',
       );
     });
-  }
-  function attachBodyScan(id: string) {
-    try {
-      const ids = [...new Set([...attachedBodyScanIds, id])];
-      bodyScanContext(inventory.bodyScans ?? [], ids);
-      setAttachedBodyScanIds(ids);
-      setProfileOpen(false);
-      setPage('assistant');
-      setToast('Body scan attached. Ask Gemini a question.');
-    } catch (error) {
-      setToast(error instanceof Error ? error.message : 'Could not attach this body scan.');
-    }
   }
   async function saveUsage(event: FormEvent) {
     event.preventDefault();
@@ -597,7 +546,7 @@ export default function App() {
             [
               { value: 'recipes', label: 'Recipes', icon: BookOpen },
               { value: 'shopping', label: 'Shopping list', icon: ShoppingCart },
-              { value: 'assistant', label: 'Gemini', icon: Sparkles },
+              { value: 'chat', label: 'Chat', icon: MessageCircle },
             ] as const
           ).map(({ value, label, icon: Icon }) => (
             <button
@@ -650,7 +599,7 @@ export default function App() {
                     ? 'Tools'
                     : page === 'shopping'
                       ? 'Shopping'
-                      : 'Gemini'}
+                      : 'Chat'}
               </h1>
               {page === 'inventory' && (
                 <div className="heading-actions">
@@ -672,21 +621,17 @@ export default function App() {
               )}
             </div>
           )}
-          {page === 'recipes' || page === 'shopping' || page === 'assistant' ? (
+          {page === 'recipes' || page === 'shopping' || page === 'chat' ? (
             <KitchenHub
               key={`${snapshot.user?.uid ?? 'local'}:${hubSessionRevision}`}
               page={page}
               inventory={inventory}
-              selectedBatchIds={selected}
               update={(reducer) => repository.update(reducer)}
               onToast={setToast}
               onQuickAdd={quickAdd}
               onScan={openScanner}
               onConfigure={() => setSettingsOpen(true)}
               onNavigate={setPage}
-              onProfile={() => setProfileOpen(true)}
-              attachedBodyScanIds={attachedBodyScanIds}
-              onBodyScanAttachmentsChange={setAttachedBodyScanIds}
             />
           ) : page === 'inventory' ? (
             <>
@@ -753,41 +698,9 @@ export default function App() {
                           />
                         </div>
                       )}
-                      {groups.length > 0 && (
-                        <button
-                          className="text-button select-toggle"
-                          aria-pressed={selecting}
-                          onClick={() => setSelecting((current) => !current)}
-                        >
-                          {selecting ? 'Done' : 'Select'}
-                        </button>
-                      )}
                     </div>
                   )}
                 </div>
-                {selected.length > 0 && (
-                  <div className="selection-bar">
-                    <span>
-                      <Check size={16} />
-                      {selected.length} {selected.length === 1 ? 'batch' : 'batches'} selected
-                    </span>
-                    <button
-                      onClick={() => {
-                        void copyInventory(true);
-                      }}
-                    >
-                      <Clipboard size={16} />
-                      Copy selected
-                    </button>
-                    <button
-                      className="icon-button"
-                      aria-label="Clear selection"
-                      onClick={() => setSelected([])}
-                    >
-                      <X size={17} />
-                    </button>
-                  </div>
-                )}
                 {filter !== 'all' && (
                   <div className="filter-banner">
                     <span>
@@ -819,10 +732,7 @@ export default function App() {
                     <InventoryList
                       groups={visibleGroups}
                       expanded={expanded}
-                      selected={selected}
-                      selectable={selecting || selected.length > 0}
                       onToggleGroup={(id) => setExpanded((current) => (current === id ? null : id))}
-                      onToggleSelected={toggleSelected}
                       onEdit={openEdit}
                       onDeduct={(batch) => {
                         void deductOne(batch);
@@ -881,7 +791,7 @@ export default function App() {
               {!inventory.tools.length ? (
                 <div className="empty-state compact">
                   <h2>No tools yet</h2>
-                  <p>Tools you add are included when you copy your kitchen for Gemini.</p>
+                  <p>Your AI keeps these in mind when it suggests what to cook.</p>
                 </div>
               ) : (
                 inventory.tools.map((tool) => (
@@ -917,11 +827,8 @@ export default function App() {
           >
             <ShoppingCart size={20} /> Shop
           </button>
-          <button
-            className={page === 'assistant' ? 'active' : ''}
-            onClick={() => setPage('assistant')}
-          >
-            <Sparkles size={20} /> Gemini
+          <button className={page === 'chat' ? 'active' : ''} onClick={() => setPage('chat')}>
+            <MessageCircle size={20} /> Chat
           </button>
           <button className={page === 'tools' ? 'active' : ''} onClick={() => setPage('tools')}>
             <Utensils size={20} />
@@ -1046,7 +953,6 @@ export default function App() {
                 if (saved) {
                   setDeleteBatch(null);
                   setEditor(null);
-                  setSelected((current) => current.filter((value) => value !== id));
                 }
               });
             }}
@@ -1082,66 +988,10 @@ export default function App() {
         </div>
       </Modal>
       <Modal
-        open={exportOpen}
-        onClose={() => setExportOpen(false)}
-        title="Ready for Gemini"
-        description="Your inventory, in simple Markdown. Paste it into any AI conversation."
-        className="export-modal"
-      >
-        <div className="export-options">
-          {selected.length > 0 && (
-            <label className="inline-check">
-              <input
-                type="checkbox"
-                checked={exportSelected}
-                onChange={(event) => setExportSelected(event.target.checked)}
-              />
-              Only selected ingredients
-            </label>
-          )}
-          <button
-            className="text-button"
-            onClick={() => download(markdown, `mise-inventory-${todayDate()}.md`, 'text/markdown')}
-          >
-            <ArrowDownToLine size={16} />
-            Download .md
-          </button>
-        </div>
-        <textarea
-          ref={exportText}
-          className="export-preview"
-          aria-label="Copyable inventory Markdown"
-          readOnly
-          value={markdown}
-          onFocus={(event) => event.target.select()}
-        />
-        <div className="form-footer">
-          <a
-            className="button secondary"
-            href="https://gemini.google.com/app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Open Gemini
-            <ExternalLink size={15} />
-          </a>
-          <button
-            className="button primary"
-            onClick={() => {
-              void copyInventory(exportSelected);
-              exportText.current?.select();
-            }}
-          >
-            <Clipboard size={17} />
-            Copy inventory
-          </button>
-        </div>
-      </Modal>
-      <Modal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        title="Your kitchen, your way"
-        description="Manage Gemini and your kitchen backup."
+        title="Settings"
+        description="Your AI, your data, and backups."
         className="settings-modal"
       >
         <div className="settings-section">
@@ -1156,30 +1006,12 @@ export default function App() {
             backup replaces that device’s kitchen.
           </p>
         </div>
-        <GeminiSettings onToast={setToast} />
-        <div className="settings-section">
-          <h3>Your profile</h3>
-          <p className="settings-note">
-            Manage daily nutrition targets and body scans. Choose which reports to share with
-            Gemini.
-          </p>
-          <button
-            className="button secondary"
-            onClick={() => {
-              setSettingsOpen(false);
-              setProfileOpen(true);
-            }}
-          >
-            Open your profile
-          </button>
-        </div>
-        <RecipeProviderSettings onToast={setToast} />
+        <AiSettings />
         <div className="settings-section">
           <h3>Keep a backup</h3>
           <p className="settings-note">
-            A backup includes inventory, tools, saved recipes, meal plans, shopping lists, and your
-            conversation, nutrition targets, and body scans with their original files. It can also
-            move your kitchen to another device.
+            A backup includes everything saved here: inventory, tools, recipes, plans, lists, and
+            your chat. Nutrition targets and body scans you saved earlier are kept in it too.
           </p>
           <div className="backup-actions">
             <button
@@ -1209,22 +1041,26 @@ export default function App() {
           </div>
         </div>
         <div className="settings-section">
-          <h3>Bring your own AI</h3>
-          <p className="settings-note">
-            Copy your inventory into Gemini or any AI you prefer. Use your existing account and
-            subscription.
-          </p>
-          <button
-            className="text-button"
-            onClick={() => {
-              setSettingsOpen(false);
-              setExportSelected(false);
-              setExportOpen(true);
-            }}
-          >
-            Preview inventory export
-            <ArrowRight size={16} />
+          <h3>Copy inventory</h3>
+          <p className="settings-note">Your inventory as text, to paste somewhere else.</p>
+          <button className="button secondary" onClick={() => void copyInventory()}>
+            <Clipboard size={17} />
+            Copy inventory
           </button>
+          {copyFallback && (
+            <>
+              <p className="settings-note" role="status">
+                Your browser blocked copying. Select the text below and copy it.
+              </p>
+              <textarea
+                className="export-preview"
+                aria-label="Inventory text"
+                readOnly
+                value={copyFallback}
+                onFocus={(event) => event.target.select()}
+              />
+            </>
+          )}
         </div>
         <div className="settings-version">
           Mise 0.2 <span>Updates arrive at the same website address.</span>
@@ -1239,8 +1075,8 @@ export default function App() {
         description={`This backup contains ${backupToImport?.inventory.batches.length ?? 0} purchase batches, ${backupToImport?.inventory.recipes?.length ?? 0} saved recipes, and ${backupToImport?.inventory.bodyScans?.length ?? 0} body scans.`}
       >
         <p className="settings-note">
-          This replaces the kitchen you’re viewing, including saved recipes, lists, and conversation
-          and profile. Download a backup of your current kitchen first if you want to keep it.
+          This replaces the kitchen you’re viewing, including saved recipes, lists, and chat.
+          Download a backup of your current kitchen first if you want to keep it.
         </p>
         <div className="form-footer">
           <button
@@ -1267,7 +1103,6 @@ export default function App() {
               }, 'Kitchen restored.').then((saved) => {
                 if (saved) {
                   setBackupToImport(null);
-                  setSelected([]);
                   setExpanded(null);
                   setHubSessionRevision((revision) => revision + 1);
                 }
@@ -1278,20 +1113,6 @@ export default function App() {
           </button>
         </div>
       </Modal>
-      {profileOpen && (
-        <ProfileDialog
-          inventory={inventory}
-          update={(reducer) => repository.update(reducer)}
-          onClose={() => setProfileOpen(false)}
-          onToast={setToast}
-          onAttach={attachBodyScan}
-          selectedScanIds={attachedBodyScanIds}
-          onConfigure={() => {
-            setProfileOpen(false);
-            setSettingsOpen(true);
-          }}
-        />
-      )}
       <Modal
         open={scannerOpen}
         onClose={closeScanner}

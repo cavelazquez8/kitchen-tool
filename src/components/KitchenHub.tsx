@@ -1,105 +1,34 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from 'react';
-import {
-  Check,
-  Clipboard,
-  Plus,
-  ScanLine,
-  ShoppingCart,
-  Sparkles,
-  Trash2,
-  Upload,
-  X,
-  ArrowUp,
-  Clock3,
-  SlidersHorizontal,
-  PackageCheck,
-  ChevronDown,
-} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Clipboard, MessageCircle, ScanLine, ShoppingCart, Trash2, X } from 'lucide-react';
 import type { InventoryState, ShoppingItem } from '../domain/types';
 import type { InventoryReducer } from '../lib/repository';
-import { currentStockProductIds, formatQuantity } from '../domain/inventory';
+import { formatQuantity } from '../domain/inventory';
 import { matchRecipe, buildShoppingList } from '../recipes/matching';
-import { canPersistProviderRecipe } from '../recipes/providers';
 import { isRecipe, type Recipe } from '../recipes/types';
-import { loadLocalRecipes } from '../recipes/localLibrary';
-import { recommendRecipes } from '../recipes/recommendations';
-import { reviewedRecipeEstimate } from '../nutrition/recipeEstimate';
-import { recipeNutritionKey } from '../nutrition/estimate';
-import { parseChatRequest, type AiRecipeCandidate } from '../ai/protocol';
-import { bodyScanContext } from '../profile/context';
-import {
-  ASSISTANT_RECIPE_MODES,
-  assistantRecipePool,
-  assistantRequestRecipeSources,
-} from '../ai/conversationSources';
-import {
-  assistantInventory,
-  assistantInventoryContextForSession,
-  assistantInventoryMarkdown,
-} from '../ai/inventoryContext';
-import {
-  emptyAssistantSession,
-  conversationRecipes,
-  updateAssistantSession,
-  beginAssistantRequest,
-  getAssistantActivity,
-  subscribeAssistantActivity,
-} from '../ai/conversation';
-import {
-  normalizeAiRecipe,
-  boundedChatHistory,
-  boundedInventoryContext,
-  recipeContext,
-} from '../ai/context';
+import { attachRecipe, updateAssistantSession } from '../ai/conversation';
 import { parseIngredientLine, parseRecipeText } from '../recipes/parse';
 import { FOOD_CATALOG } from '../recipes/catalog';
-import {
-  readGeminiConnection,
-  sendGeminiChat,
-  extractGeminiRecipe,
-  fileToGeminiMedia,
-  importGeminiRecipeUrl,
-  type AiReply,
-} from '../ai/client';
 import { Modal } from './Modal';
 import { MatchBadge } from './MatchBadge';
 import { Autocomplete } from './Autocomplete';
 import { RecipeEditor } from './RecipeEditor';
 import { FinishCooking } from './FinishCooking';
 import { RecipeBrowser } from './RecipeBrowser';
-import { NutritionTargetsEditor } from './NutritionTargetsEditor';
-import { RecipeNutrition } from './RecipeNutrition';
-import { ConversationText } from './ConversationText';
-import { InventoryContextPicker } from './InventoryContextPicker';
+import { Chat } from './Chat';
 import { RecipeServingsControl } from './RecipeServingsControl';
 import { validRecipeServings } from '../recipes/servings';
-import './recipeProviders.css';
 import './kitchenPolish.css';
-import './recipeGuidance.css';
-import './assistantExperience.css';
 
-export type HubPage = 'recipes' | 'shopping' | 'assistant';
+export type HubPage = 'recipes' | 'shopping' | 'chat';
 interface Props {
   page: HubPage;
   inventory: InventoryState;
-  selectedBatchIds: string[];
   update: (reducer: InventoryReducer) => Promise<void>;
   onToast: (message: string) => void;
   onQuickAdd: (name: string, quantity?: number | null, unit?: string, shoppingId?: string) => void;
   onScan: () => void;
   onConfigure: () => void;
   onNavigate: (page: HubPage) => void;
-  onProfile?: () => void;
-  attachedBodyScanIds?: string[];
-  onBodyScanAttachmentsChange?: (ids: string[]) => void;
 }
 const sourceLabels = {
   themealdb: 'TheMealDB',
@@ -116,6 +45,12 @@ function safeLink(value?: string) {
     return undefined;
   }
 }
+/** Recipes written by an AI are labelled as such, whichever one wrote them. */
+function recipeSource(recipe: Recipe): string {
+  return recipe.source.type === 'ai'
+    ? sourceLabels.ai
+    : (recipe.source.name ?? sourceLabels[recipe.source.type]);
+}
 function blankRecipe(): Recipe {
   return {
     id: crypto.randomUUID(),
@@ -126,106 +61,18 @@ function blankRecipe(): Recipe {
     source: { type: 'manual' },
   };
 }
-function NutritionDisclosure({ publisher, children }: { publisher: boolean; children: ReactNode }) {
-  return publisher ? (
-    <>{children}</>
-  ) : (
-    <details className="recipe-nutrition-review">
-      <summary>Review nutrition and portion estimates</summary>
-      {children}
-    </details>
-  );
-}
-function RecipeCard({
-  recipe,
-  inventory,
-  onOpen,
-  onSave,
-  saved,
-  onDiscuss,
-}: {
-  recipe: Recipe;
-  inventory: InventoryState;
-  onOpen: () => void;
-  onSave: () => void;
-  saved: boolean;
-  onDiscuss?: () => void;
-}) {
-  const match = matchRecipe(recipe, inventory);
-  const [imageFailed, setImageFailed] = useState(false);
-  const duration =
-    recipe.totalMinutes ??
-    (recipe.prepMinutes !== undefined && recipe.cookMinutes !== undefined
-      ? recipe.prepMinutes + recipe.cookMinutes
-      : undefined);
-  return (
-    <article className="recipe-card">
-      {recipe.imageUrl && safeLink(recipe.imageUrl) && !imageFailed && (
-        <img src={recipe.imageUrl} alt="" loading="lazy" onError={() => setImageFailed(true)} />
-      )}
-      <div className="recipe-card-body">
-        <MatchBadge match={match} />
-        <button className="recipe-title" onClick={onOpen}>
-          <h3>{recipe.title}</h3>
-        </button>
-        <p>
-          {match.missingCount
-            ? `${match.missingCount} ingredient${match.missingCount === 1 ? '' : 's'} short`
-            : `${match.matchedCount} ingredients on hand`}
-          {match.uncertainCount > 0 ? ' · Check amounts' : ''}
-        </p>
-        <small>
-          {recipe.source.name ?? sourceLabels[recipe.source.type]}
-          {recipe.category ? ` · ${recipe.category}` : ''}
-          {recipe.servings ? ` · ${recipe.servings} servings` : ' · Yield not recorded'}
-        </small>
-        {duration !== undefined && (
-          <small className="assistant-recipe-time">
-            <Clock3 size={14} /> {duration} minutes
-          </small>
-        )}
-        {recipe.author && <small>By {recipe.author}</small>}
-        <div className="hub-actions">
-          <button className="button secondary" onClick={onOpen}>
-            Choose recipe
-          </button>
-          <button
-            className="icon-button"
-            aria-label={saved ? `${recipe.title} saved` : `Save ${recipe.title}`}
-            disabled={saved}
-            onClick={onSave}
-          >
-            {saved ? <Check size={18} /> : <Plus size={18} />}
-          </button>
-        </div>
-        {onDiscuss && (
-          <button className="text-button assistant-recipe-question" onClick={onDiscuss}>
-            Ask about this recipe
-          </button>
-        )}
-      </div>
-    </article>
-  );
-}
 export function KitchenHub({
   page,
   inventory,
-  selectedBatchIds,
   update,
   onToast,
   onQuickAdd,
   onScan,
   onConfigure,
   onNavigate,
-  onProfile,
-  attachedBodyScanIds = [],
-  onBodyScanAttachmentsChange,
 }: Props) {
   const [error, setError] = useState('');
-  const [useSelection, setUseSelection] = useState(false);
   const [editing, setEditing] = useState<Recipe | null>(null);
-  const [editingNotes, setEditingNotes] = useState<readonly string[]>([]);
-  const [clearChatOpen, setClearChatOpen] = useState(false);
   const [detail, setDetail] = useState<Recipe | null>(null);
   const [recipeToDelete, setRecipeToDelete] = useState<Recipe | null>(null);
   const [deletingRecipe, setDeletingRecipe] = useState(false);
@@ -236,29 +83,6 @@ export function KitchenHub({
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState('');
   const [importUrl, setImportUrl] = useState('');
-  const [media, setMedia] = useState<File | null>(null);
-  const [operationBusy, setAiBusy] = useState(false);
-  const activity = useSyncExternalStore(subscribeAssistantActivity, getAssistantActivity);
-  const aiBusy = operationBusy || activity.busy;
-  const previousActivity = useRef(activity);
-  const [message, setMessage] = useState(inventory.assistantSession?.draft ?? '');
-  const candidates = useMemo(
-    () => inventory.assistantSession?.recipes ?? [],
-    [inventory.assistantSession?.recipes],
-  );
-  const [chatRecipes, setChatRecipes] = useState<Recipe[]>(
-    inventory.assistantSession?.attachedRecipes ?? [],
-  );
-  const [library, setLibrary] = useState<Recipe[]>([]);
-  const [libraryLoading, setLibraryLoading] = useState(true);
-  const [libraryError, setLibraryError] = useState('');
-  const conversationMode = inventory.assistantSession?.mode ?? 'discover';
-  const [modeSaving, setModeSaving] = useState(false);
-  const recipeMode = ASSISTANT_RECIPE_MODES.find((mode) => mode.value === conversationMode)!;
-  const [conversationOptionsOpen, setConversationOptionsOpen] = useState(false);
-  const [inventoryContextOpen, setInventoryContextOpen] = useState(false);
-  const grounded = conversationMode === 'library';
-  const [nutritionOpen, setNutritionOpen] = useState(false);
   const [clearShoppingOpen, setClearShoppingOpen] = useState(false);
   const [clearingShopping, setClearingShopping] = useState(false);
   const [clearShoppingError, setClearShoppingError] = useState('');
@@ -270,92 +94,15 @@ export function KitchenHub({
   const [awake, setAwake] = useState(false);
   const [savedReveal, setSavedReveal] = useState<Recipe | null>(null);
   const savedRevealHandled = useCallback(() => setSavedReveal(null), []);
-  const endRef = useRef<HTMLDivElement>(null);
-  const composerRef = useRef<HTMLTextAreaElement>(null);
   const saved = useMemo(() => inventory.recipes ?? [], [inventory.recipes]);
   const plan = inventory.mealPlan ?? [];
   const shopping = inventory.shoppingList ?? [];
-  const history = inventory.chatHistory ?? [];
-  const inventoryContext = useMemo(
-    () => assistantInventoryContextForSession(inventory.assistantSession),
-    [inventory.assistantSession],
-  );
-  const chatInventory = useMemo(
-    () => assistantInventory(inventory, inventoryContext),
-    [inventory, inventoryContext],
-  );
-  const selectedIngredientCount = useMemo(
-    () => new Set(chatInventory.batches.map((batch) => batch.productId)).size,
-    [chatInventory.batches],
-  );
-  const prioritizedIngredientCount = [...currentStockProductIds(chatInventory)].filter((id) =>
-    inventoryContext.preferredProductIds?.includes(id),
-  ).length;
-  const inventoryContextLabel =
-    inventoryContext.mode === 'all'
-      ? 'All inventory'
-      : inventoryContext.mode === 'none'
-        ? 'No inventory'
-        : `${selectedIngredientCount} ingredient${selectedIngredientCount === 1 ? '' : 's'}`;
-  const relevant = useMemo(
-    () =>
-      useSelection && selectedBatchIds.length > 0
-        ? {
-            ...inventory,
-            batches: inventory.batches.filter((batch) => selectedBatchIds.includes(batch.id)),
-          }
-        : inventory,
-    [inventory, useSelection, selectedBatchIds],
-  );
-  useEffect(() => {
-    const previous = previousActivity.current;
-    if (previous.busy && !activity.busy) {
-      if (!message || message.trim() === previous.prompt)
-        setMessage(inventory.assistantSession?.draft ?? '');
-      setChatRecipes(inventory.assistantSession?.attachedRecipes ?? []);
-      if (activity.error) setError(activity.error);
-    }
-    previousActivity.current = activity;
-  }, [activity, message, inventory.assistantSession]);
-  useEffect(() => {
-    if (aiBusy || message === (inventory.assistantSession?.draft ?? '')) return;
-    const timer = window.setTimeout(() => {
-      void update((state) => updateAssistantSession(state, { draft: message })).catch(() => {
-        setError(
-          'Your message could not be saved on this device. Keep this screen open and try again.',
-        );
-      });
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [message, inventory.assistantSession?.draft, update, aiBusy]);
-  useEffect(() => {
-    let active = true;
-    void loadLocalRecipes()
-      .then((recipes) => {
-        if (active) {
-          setLibrary(recipes);
-          setLibraryError('');
-        }
-      })
-      .catch(() => {
-        if (active)
-          setLibraryError('The cookbook could not load. Saved recipes are still available.');
-      })
-      .finally(() => {
-        if (active) setLibraryLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const attached = inventory.assistantSession?.attachedRecipes ?? [];
   useEffect(() => {
     if (!Object.keys(timers).length) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [timers]);
-  useEffect(() => {
-    endRef.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [history.length, aiBusy]);
   useEffect(() => {
     if (!awake || !detail) return;
     let lock: { release: () => Promise<void> } | undefined;
@@ -392,26 +139,7 @@ export function KitchenHub({
       throw e;
     }
   }
-  function setMode(mode: 'discover' | 'create' | 'library') {
-    if (mode === conversationMode || aiBusy || modeSaving) return;
-    setModeSaving(true);
-    void mutate((state) => updateAssistantSession(state, { mode, recipes: [], recipesMode: mode }))
-      .then(() => {
-        setConversationOptionsOpen(false);
-      })
-      .catch(() => {})
-      .finally(() => setModeSaving(false));
-  }
-  function setAttachedRecipes(recipes: Recipe[]) {
-    const next = conversationRecipes(recipes);
-    setChatRecipes(next);
-    void mutate((state) => updateAssistantSession(state, { attachedRecipes: next })).catch(
-      () => {},
-    );
-  }
   async function saveRecipe(recipe: Recipe, reveal = false) {
-    if (!canPersistProviderRecipe(recipe))
-      throw new Error('Open the original source to use this online discovery recipe.');
     if (!isRecipe(recipe)) throw new Error('Please review the recipe details before saving.');
     await mutate(
       (state) => ({
@@ -436,8 +164,7 @@ export function KitchenHub({
         if (
           !savedRecipe ||
           savedRecipe.source.type !== recipe.source.type ||
-          savedRecipe.title !== recipe.title ||
-          !canPersistProviderRecipe(savedRecipe)
+          savedRecipe.title !== recipe.title
         )
           throw new Error(
             recipe.source.type === 'imported'
@@ -453,9 +180,6 @@ export function KitchenHub({
         };
         return state.assistantSession
           ? updateAssistantSession(next, {
-              recipes: (state.assistantSession?.recipes ?? []).filter(
-                (item) => item.id !== recipe.id,
-              ),
               attachedRecipes: (state.assistantSession?.attachedRecipes ?? []).filter(
                 (item) => item.id !== recipe.id,
               ),
@@ -464,7 +188,6 @@ export function KitchenHub({
       }, 'Recipe deleted.');
       setDetail((current) => (current?.id === recipe.id ? null : current));
       setSavedReveal((current) => (current?.id === recipe.id ? null : current));
-      setChatRecipes((current) => current.filter((item) => item.id !== recipe.id));
       setAwake(false);
       setTimers((current) =>
         Object.fromEntries(
@@ -487,283 +210,28 @@ export function KitchenHub({
     }
   }
 
-  function openEditor(recipe: Recipe, notes: readonly string[] = []) {
-    setEditingNotes(notes);
-    setEditing(recipe);
+  function discuss(recipe: Recipe) {
+    void mutate((state) =>
+      updateAssistantSession(state, {
+        attachedRecipes: attachRecipe(state.assistantSession?.attachedRecipes ?? [], recipe),
+      }),
+    )
+      .then(() => {
+        setDetail(null);
+        setAwake(false);
+        onNavigate('chat');
+      })
+      .catch(() => {});
   }
-  function addToGemini(recipe: Recipe): boolean {
-    if (!canPersistProviderRecipe(recipe)) {
-      setError('Open the original website to use this temporary discovery recipe.');
-      return false;
-    }
-    if (chatRecipes.some((item) => item.id === recipe.id)) return true;
-    const next = [...chatRecipes, recipe];
-    if (next.map(recipeContext).join('\n\n').length > 12000) {
-      setError(
-        'These recipes are too long to send together. Remove a recipe from Gemini context first.',
-      );
-      onToast('Gemini context is full. Remove a recipe to add another.');
-      return false;
-    }
-    setAttachedRecipes(next);
-    onToast('Recipe added to Gemini context.');
-    return true;
-  }
-  function reviewReply(reply: AiReply) {
-    const recipes = reply.recipes.map((draft) =>
-      normalizeAiRecipe(draft, crypto.randomUUID(), { type: 'ai', name: 'Gemini' }),
-    );
-    return recipes;
-  }
-  async function ask(prompt = message) {
-    if (!prompt.trim() || aiBusy || modeSaving) return;
-    const connection = readGeminiConnection();
-    if (!connection) {
-      onConfigure();
+  function importRecipe() {
+    const recipe = parseRecipeText(importText, crypto.randomUUID(), importUrl);
+    if (!isRecipe(recipe)) {
+      setError('Start with a title, then an Ingredients heading and a Steps heading.');
       return;
     }
-    const finishRequest = beginAssistantRequest(prompt.trim());
-    if (!finishRequest) return;
-    let requestError: string | undefined;
-    setAiBusy(true);
     setError('');
-    setMessage('');
-    const previousTurn = history.at(-1);
-    const user = {
-      id:
-        previousTurn?.role === 'user' && previousTurn.text === prompt.trim()
-          ? previousTurn.id
-          : crypto.randomUUID(),
-      role: 'user' as const,
-      text: prompt.trim(),
-    };
-    try {
-      await mutate((state) => ({
-        ...updateAssistantSession(state, { draft: '' }),
-        chatHistory: (state.chatHistory?.at(-1)?.role === 'user' &&
-        state.chatHistory.at(-1)?.text === user.text
-          ? state.chatHistory
-          : [...(state.chatHistory ?? []), user]
-        ).slice(-80),
-      }));
-      const availableLibrary =
-        grounded && libraryLoading
-          ? await loadLocalRecipes().catch((reason) => {
-              if (!saved.length && !chatRecipes.length && !candidates.length) throw reason;
-              setError(
-                'The built-in cookbook could not load. Using your saved and attached recipes.',
-              );
-              return library;
-            })
-          : library;
-      const retrieved = grounded
-        ? recommendRecipes(
-            assistantRecipePool(conversationMode, saved, availableLibrary),
-            chatInventory,
-            {
-              query: `${history
-                .filter((item) => item.role === 'user')
-                .slice(-2)
-                .map((item) => item.text)
-                .join(' ')} ${prompt}`,
-              limit: 12,
-              fallbackToStarters: grounded,
-              includeAiRecipes: true,
-              preferredProductIds: inventoryContext.preferredProductIds,
-            },
-          )
-        : [];
-      const sources = assistantRequestRecipeSources(conversationMode, {
-        retrievedRecipes: retrieved,
-        previousRecipes:
-          inventory.assistantSession?.recipesMode === conversationMode ? candidates : [],
-        attachedRecipes: chatRecipes,
-      });
-      const sourceRecipes = sources.candidateRecipes;
-      const recipeCandidates: AiRecipeCandidate[] = [];
-      for (const recipe of sourceRecipes) {
-        if (recipe.ingredients.length > 60) continue;
-        const match = matchRecipe(recipe, chatInventory);
-        const mapping = inventory.recipeNutrition?.find((item) => item.recipeId === recipe.id);
-        const nutrition = reviewedRecipeEstimate(recipe, mapping);
-        const candidate: AiRecipeCandidate = {
-          id: recipe.id,
-          title: recipe.title,
-          servings: recipe.servings,
-          ingredients: recipe.ingredients.map((item) =>
-            (item.original ?? `${item.quantity ?? 'Unspecified'} ${item.unit} ${item.name}`).slice(
-              0,
-              400,
-            ),
-          ),
-          missingIngredients:
-            inventoryContext.mode === 'all'
-              ? match.ingredients
-                  .filter((item) => item.status !== 'available')
-                  .map(
-                    (item) =>
-                      `${item.ingredient.name}${item.status === 'check' ? ' (check amount)' : ''}`,
-                  )
-              : [],
-          source: ((recipe.source.url?.length ?? 301) <= 300
-            ? recipe.source.url!
-            : (recipe.source.name ?? sourceLabels[recipe.source.type])
-          ).slice(0, 300),
-          ...(nutrition?.perServing
-            ? { nutrition: { perServing: nutrition.perServing, complete: nutrition.complete } }
-            : {}),
-        };
-        if (
-          parseChatRequest({
-            message: 'Recipe recommendation',
-            inventory: '',
-            candidates: [candidate],
-          }) &&
-          JSON.stringify([...recipeCandidates, candidate]).length <= 24000
-        )
-          recipeCandidates.push(candidate);
-      }
-      if (grounded && !recipeCandidates.length) {
-        throw new Error(
-          libraryLoading
-            ? 'The cookbook is still opening. Try again in a moment.'
-            : libraryError ||
-                'No cookbook recipes are available for this request. Try a simpler description, browse recipes, or choose Search the web.',
-        );
-      }
-      let attachedContext = chatRecipes.map(recipeContext).join('\n\n');
-      if (!chatRecipes.length && sources.contextRecipes.length) {
-        for (const recipe of sources.contextRecipes.slice(0, 3)) {
-          const context = recipeContext(recipe);
-          if (attachedContext.length + context.length + 2 <= 12000)
-            attachedContext += (attachedContext ? '\n\n' : '') + context;
-        }
-      }
-      const profile = bodyScanContext(inventory.bodyScans ?? [], attachedBodyScanIds);
-      if (attachedContext.length > 12000)
-        throw new Error(
-          'Remove a recipe from Gemini context before sending these recipes together.',
-        );
-      for (const recipe of chatRecipes) {
-        const estimate = reviewedRecipeEstimate(
-          recipe,
-          inventory.recipeNutrition?.find((item) => item.recipeId === recipe.id),
-        );
-        const note = `\n${recipe.title} · Reviewed nutrition: ${JSON.stringify(estimate ? { totals: estimate.totals, perServing: estimate.perServing, complete: estimate.complete } : { recorded: false })}`;
-        if (attachedContext.length + note.length <= 12000) attachedContext += note;
-      }
-      const request = parseChatRequest({
-        message: prompt.trim(),
-        inventory: boundedInventoryContext(assistantInventoryMarkdown(inventory, inventoryContext)),
-        ...(attachedContext ? { recipe: attachedContext } : {}),
-        ...(recipeCandidates.length ? { candidates: recipeCandidates } : {}),
-        ...(sources.discover ? { discover: true } : {}),
-        ...(inventory.nutritionTargets ? { nutritionTargets: inventory.nutritionTargets } : {}),
-        ...(profile ? { profile } : {}),
-        ...(connection.model ? { model: connection.model } : {}),
-        ...(connection.modelReviewed ? { modelReviewed: true } : {}),
-        history: boundedChatHistory(
-          history.at(-1)?.role === 'user' && history.at(-1)?.text === prompt.trim()
-            ? history.slice(0, -1)
-            : history,
-        ),
-      });
-      if (!request)
-        throw new Error(
-          'This conversation has too much context. Remove a recipe or body scan, or shorten your message.',
-        );
-      const reply = await sendGeminiChat(connection, request);
-      const assistant = {
-        id: crypto.randomUUID(),
-        role: 'assistant' as const,
-        text:
-          reply.message.trim() ||
-          (reply.recipes.length
-            ? 'Here are recipes to review below.'
-            : 'No answer was returned. Try a shorter question.'),
-      };
-      const originals = conversationRecipes([...(reply.sourceRecipes ?? []), ...sourceRecipes]);
-      const recommendations = reply.recommendedRecipeIds?.length
-        ? reply.recommendedRecipeIds.flatMap((id) => originals.find((item) => item.id === id) ?? [])
-        : (reply.sourceRecipes ?? []);
-      const proposed = conversationRecipes([...recommendations, ...reviewReply(reply)]);
-      await mutate((state) => {
-        if (!state.chatHistory?.some((turn) => turn.id === user.id))
-          throw new Error(
-            'This conversation changed while Gemini was replying. Your current kitchen has been kept.',
-          );
-        return {
-          ...updateAssistantSession(state, {
-            ...(proposed.length && (state.assistantSession?.mode ?? 'discover') === conversationMode
-              ? { recipes: proposed, recipesMode: conversationMode }
-              : {}),
-          }),
-          chatHistory: [...(state.chatHistory ?? []), assistant].slice(-80),
-        };
-      });
-      if (reply.warnings.length) setError(reply.warnings.join(' '));
-    } catch (e) {
-      requestError =
-        e instanceof Error
-          ? e.message
-          : 'Gemini is unavailable. Copy your inventory to continue externally.';
-      setError(requestError);
-      setMessage((current) => current || prompt.trim());
-      await update((state) =>
-        state.assistantSession?.draft
-          ? state
-          : updateAssistantSession(state, { draft: prompt.trim() }),
-      ).catch(() => {});
-    } finally {
-      setAiBusy(false);
-      finishRequest(requestError);
-    }
-  }
-  async function importRecipe(useAi: boolean) {
-    setError('');
-    try {
-      if (!useAi) {
-        const recipe = parseRecipeText(importText, crypto.randomUUID(), importUrl);
-        if (!isRecipe(recipe))
-          throw new Error(
-            'Use a title, Ingredients heading, and Steps heading, or choose Extract with Gemini.',
-          );
-        setImportOpen(false);
-        openEditor(recipe);
-        return;
-      }
-      const connection = readGeminiConnection();
-      if (!connection) {
-        setImportOpen(false);
-        onConfigure();
-        return;
-      }
-      setAiBusy(true);
-      const reply =
-        media || importText.trim()
-          ? await extractGeminiRecipe(connection, {
-              text: importText.trim() || undefined,
-              sourceUrl: importUrl.trim() || undefined,
-              ...(media ? { media: await fileToGeminiMedia(media) } : {}),
-            })
-          : await importGeminiRecipeUrl(connection, importUrl.trim());
-      const first = reply.recipes[0];
-      if (!first)
-        throw new Error(
-          reply.message || 'No complete recipe was found. Paste the ingredients and steps instead.',
-        );
-      const recipe = normalizeAiRecipe(first, crypto.randomUUID(), {
-        type: 'imported',
-        ...(importUrl.trim() ? { url: importUrl.trim() } : {}),
-      });
-      if (!isRecipe(recipe)) throw new Error('Check the source URL and recipe details.');
-      setImportOpen(false);
-      openEditor(recipe, reply.warnings);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not import.');
-    } finally {
-      setAiBusy(false);
-    }
+    setImportOpen(false);
+    setEditing(recipe);
   }
   async function addToPlan(recipe: Recipe) {
     const servings = recipe.servings
@@ -818,8 +286,6 @@ export function KitchenHub({
     setError(result.warnings.join(' '));
   }
   async function chooseAndShop(recipe: Recipe) {
-    if (!canPersistProviderRecipe(recipe))
-      throw new Error('Open the original source to use this recipe.');
     const servings = recipe.servings
       ? detailServings.trim()
         ? Number(detailServings)
@@ -871,7 +337,7 @@ export function KitchenHub({
     onNavigate('shopping');
   }
   const detailMatch = detail
-    ? matchRecipe(detail, relevant, {
+    ? matchRecipe(detail, inventory, {
         ...(detail.servings ? { servings: Number(detailServings) } : {}),
       })
     : null;
@@ -881,29 +347,24 @@ export function KitchenHub({
       {page === 'recipes' && (
         <RecipeBrowser
           inventory={inventory}
-          relevant={relevant}
-          selectedBatchIds={selectedBatchIds}
-          useSelection={useSelection}
-          onUseSelectionChange={setUseSelection}
           onOpen={(recipe) => {
             setDetail(recipe);
             setDetailServings(recipe.servings ? String(recipe.servings) : '');
           }}
-          onSave={(recipe) => openEditor(recipe)}
+          onSave={setEditing}
           onRemoveSaved={(recipe) => {
             setRecipeDeleteError('');
             setRecipeToDelete(recipe);
           }}
-          onAddToGemini={addToGemini}
-          geminiRecipeIds={chatRecipes.map((recipe) => recipe.id)}
+          onDiscuss={discuss}
+          attachedIds={attached.map((recipe) => recipe.id)}
           onImport={() => {
             setImportText('');
             setImportUrl('');
-            setMedia(null);
+            setError('');
             setImportOpen(true);
           }}
-          onNew={() => openEditor(blankRecipe())}
-          onConfigure={onConfigure}
+          onNew={() => setEditing(blankRecipe())}
           savedReveal={savedReveal}
           onSavedRevealHandled={savedRevealHandled}
         />
@@ -951,10 +412,10 @@ export function KitchenHub({
                 <button
                   className="button secondary"
                   onClick={() => {
-                    onNavigate('assistant');
+                    onNavigate('chat');
                   }}
                 >
-                  <Sparkles size={17} />
+                  <MessageCircle size={17} />
                   Help me choose
                 </button>
               </div>
@@ -1149,404 +610,11 @@ export function KitchenHub({
           </section>
         </>
       )}
-      {page === 'assistant' && (
-        <section className="assistant-panel mise-conversation">
-          <div className="assistant-controls">
-            <button
-              className="assistant-source-control"
-              aria-label="Recipe source"
-              aria-expanded={conversationOptionsOpen}
-              aria-controls="assistant-conversation-options"
-              onClick={() => setConversationOptionsOpen((current) => !current)}
-            >
-              <span>
-                <small>Recipe source</small>
-                <strong>{recipeMode.label}</strong>
-              </span>
-              <span className="assistant-source-change">Change</span>
-            </button>
-            <button
-              className="icon-button conversation-options-button"
-              aria-label="Conversation options"
-              aria-expanded={conversationOptionsOpen}
-              aria-controls="assistant-conversation-options"
-              onClick={() => setConversationOptionsOpen((current) => !current)}
-            >
-              <SlidersHorizontal size={19} />
-            </button>
-          </div>
-          {conversationOptionsOpen && (
-            <section
-              className="conversation-options"
-              aria-label="Assistant preferences"
-              id="assistant-conversation-options"
-            >
-              <h3>Conversation options</h3>
-              <fieldset className="assistant-mode-options" disabled={aiBusy || modeSaving}>
-                <legend>Where should recipe suggestions come from?</legend>
-                {ASSISTANT_RECIPE_MODES.map((mode) => (
-                  <label
-                    key={mode.value}
-                    className={conversationMode === mode.value ? 'active' : ''}
-                  >
-                    <input
-                      type="radio"
-                      name="recipe-guidance-mode"
-                      aria-label={mode.label}
-                      checked={conversationMode === mode.value}
-                      onChange={() => setMode(mode.value)}
-                    />
-                    <span>
-                      <strong>{mode.label}</strong>
-                      <small>{mode.note}</small>
-                    </span>
-                    {conversationMode === mode.value && <Check size={17} aria-hidden="true" />}
-                  </label>
-                ))}
-              </fieldset>
-              <p className="assistant-mode-note">
-                You can discuss attached recipes in any mode. This choice applies to new messages;
-                switching sources clears the previous suggestion cards.
-              </p>
-              {conversationMode === 'library' && (
-                <p className="assistant-mode-note">
-                  Other recipe services are available in Recipes. Saved imports from supported
-                  sources are included here.
-                </p>
-              )}
-              {modeSaving && (
-                <p className="assistant-mode-note" role="status">
-                  Saving your choice…
-                </p>
-              )}
-              <div className="hub-actions">
-                <button className="text-button" onClick={onConfigure}>
-                  Connection settings
-                </button>
-                {!!chatRecipes.length && (
-                  <button className="text-button" onClick={() => setAttachedRecipes([])}>
-                    Clear recipes
-                  </button>
-                )}
-                {!!attachedBodyScanIds.length && (
-                  <button className="text-button" onClick={() => onBodyScanAttachmentsChange?.([])}>
-                    Clear body scans
-                  </button>
-                )}
-                {history.length > 0 && (
-                  <button
-                    className="text-button"
-                    disabled={aiBusy}
-                    onClick={() => setClearChatOpen(true)}
-                  >
-                    Clear conversation
-                  </button>
-                )}
-              </div>
-            </section>
-          )}
-          {!history.length && (
-            <div className="assistant-intro">
-              <h2>Let’s make dinner easier.</h2>
-              <p>
-                Find something you’ll enjoy, figure out what to buy, and ask anything along the way.
-              </p>
-              <div className="assistant-starters">
-                {[
-                  {
-                    label: 'Help me choose dinner',
-                    description: 'A few good options to start with',
-                    prompt:
-                      'Help me choose dinner using real recipes. I am happy to shop for ingredients. Ask a brief question if it would help narrow down appealing options.',
-                    createPrompt:
-                      'Help me choose dinner and create a recipe for it. I am happy to shop for ingredients. Ask a brief question if it would help narrow down appealing options.',
-                  },
-                  {
-                    label: 'Find meals to prep',
-                    description: 'Cook once, make the week easier',
-                    prompt:
-                      'Help me find real recipes that work well for meal prep. I am happy to buy missing ingredients. Help me decide what to make and ask about portions or effort when needed.',
-                    createPrompt:
-                      'Help me create a recipe that works well for meal prep. I am happy to buy missing ingredients. Ask about portions or effort when needed.',
-                  },
-                  {
-                    label: 'Use what I have',
-                    description: 'Put your groceries to good use',
-                    prompt:
-                      'Help me find real recipes using what I have, prioritizing items expiring soon. Explain what is missing and keep the original recipe intact unless I ask for substitutions.',
-                    createPrompt:
-                      'Help me create a recipe using the inventory I have shared, prioritizing items expiring soon. Ask if you need to know quantities or preferences.',
-                  },
-                ].map(({ label, description, prompt, createPrompt }) => (
-                  <button
-                    className="assistant-starter"
-                    aria-label={label}
-                    key={label}
-                    disabled={aiBusy || modeSaving}
-                    onClick={() => {
-                      if (
-                        label === 'Use what I have' &&
-                        (inventoryContext.mode === 'none' || selectedIngredientCount === 0)
-                      ) {
-                        setInventoryContextOpen(true);
-                        return;
-                      }
-                      void ask(conversationMode === 'create' ? createPrompt : prompt);
-                    }}
-                  >
-                    <strong>{label}</strong>
-                    <span>{description}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          <div className="assistant-context" aria-label="Gemini context">
-            <button
-              className="context-chip inventory-context"
-              aria-label="Inventory context"
-              aria-haspopup="dialog"
-              aria-expanded={inventoryContextOpen}
-              disabled={aiBusy}
-              onClick={() => setInventoryContextOpen(true)}
-            >
-              <PackageCheck size={15} />
-              {inventoryContextLabel}
-              {prioritizedIngredientCount > 0 ? ` · ${prioritizedIngredientCount} prioritized` : ''}
-              <ChevronDown size={14} aria-hidden="true" />
-            </button>
-            <button
-              className="context-chip"
-              aria-label="Your profile"
-              onClick={onProfile ?? (() => setNutritionOpen(true))}
-            >
-              <Plus size={15} />
-              {inventory.nutritionTargets ? 'Nutrition profile' : 'Add profile'}
-            </button>
-            {(inventory.bodyScans ?? [])
-              .filter((scan) => attachedBodyScanIds.includes(scan.id))
-              .map((scan) => (
-                <span className="context-chip attached" key={scan.id}>
-                  <button className="context-chip-title" onClick={onProfile}>
-                    {scan.name}
-                  </button>
-                  <button
-                    className="context-chip-remove"
-                    aria-label={'Remove ' + scan.name + ' from Gemini context'}
-                    onClick={() =>
-                      onBodyScanAttachmentsChange?.(
-                        attachedBodyScanIds.filter((id) => id !== scan.id),
-                      )
-                    }
-                  >
-                    <X size={14} />
-                  </button>
-                </span>
-              ))}
-            {chatRecipes.map((recipe) => (
-              <span className="context-chip attached" key={recipe.id}>
-                <button
-                  className="context-chip-title"
-                  onClick={() => {
-                    setDetail(recipe);
-                    setDetailServings(recipe.servings ? String(recipe.servings) : '');
-                  }}
-                >
-                  {recipe.title}
-                </button>
-                <button
-                  className="context-chip-remove"
-                  aria-label={'Remove ' + recipe.title + ' from Gemini context'}
-                  onClick={() =>
-                    setAttachedRecipes(chatRecipes.filter((item) => item.id !== recipe.id))
-                  }
-                >
-                  <X size={14} />
-                </button>
-              </span>
-            ))}
-          </div>
-          <p className="assistant-context-note">
-            {inventoryContext.mode === 'all'
-              ? 'Buy what you need. Mise remembers what you already have.'
-              : inventoryContext.mode === 'none'
-                ? 'Inventory is not attached to new messages.'
-                : selectedIngredientCount
-                  ? 'Only your selected ingredients are attached to new messages.'
-                  : 'No ingredients selected. Inventory is not attached to new messages.'}
-          </p>
-          {inventory.nutritionTargets && (
-            <p className="nutrition-summary">
-              Daily targets ·{' '}
-              {[
-                inventory.nutritionTargets.caloriesKcal !== null
-                  ? inventory.nutritionTargets.caloriesKcal + ' kcal'
-                  : '',
-                inventory.nutritionTargets.proteinGrams !== null
-                  ? inventory.nutritionTargets.proteinGrams + ' g protein'
-                  : '',
-                inventory.nutritionTargets.carbsGrams !== null
-                  ? inventory.nutritionTargets.carbsGrams + ' g carbs'
-                  : '',
-                inventory.nutritionTargets.fatGrams !== null
-                  ? inventory.nutritionTargets.fatGrams + ' g fat'
-                  : '',
-              ]
-                .filter(Boolean)
-                .join(' · ') || 'No values entered'}
-            </p>
-          )}
-          <div className="chat-history" aria-label="Gemini conversation">
-            {history.map((item) => (
-              <div key={item.id} className={'chat-message ' + item.role}>
-                <small>{item.role === 'user' ? 'YOU' : 'GEMINI'}</small>
-                <ConversationText text={item.text} />
-              </div>
-            ))}
-            {aiBusy && (
-              <div role="status" className="assistant-thinking">
-                <span />
-                <span />
-                <span />
-                Gemini is thinking…
-              </div>
-            )}
-            <div ref={endRef} />
-          </div>
-          {error && (
-            <p role="alert" className="assistant-feedback">
-              {error}
-            </p>
-          )}
-          <form
-            className="chat-composer"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void ask();
-            }}
-          >
-            <textarea
-              aria-label="Message Gemini"
-              ref={composerRef}
-              disabled={aiBusy}
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              onBlur={() => {
-                if (message !== (inventory.assistantSession?.draft ?? ''))
-                  void mutate((state) => updateAssistantSession(state, { draft: message })).catch(
-                    () => {},
-                  );
-              }}
-              rows={2}
-              placeholder={
-                conversationMode === 'discover'
-                  ? 'What sounds good? Find a recipe or ask anything…'
-                  : conversationMode === 'library'
-                    ? 'What would you like to find in your cookbook?'
-                    : 'What would you like to make?'
-              }
-              maxLength={6000}
-            />
-            <button
-              className="button primary"
-              aria-label={aiBusy ? 'Gemini is thinking' : 'Ask Gemini'}
-              disabled={aiBusy || modeSaving || !message.trim()}
-            >
-              <ArrowUp size={20} />
-              <span>{aiBusy ? 'Thinking…' : 'Send'}</span>
-            </button>
-          </form>
-          {candidates.length > 0 && (
-            <section className="assistant-suggestions" aria-label="Recipe suggestions">
-              <div className="assistant-suggestions-heading">
-                <div>
-                  <span className="eyebrow">YOUR OPTIONS</span>
-                  <h3>Something worth cooking</h3>
-                </div>
-                <button className="text-button" onClick={() => onNavigate('recipes')}>
-                  Your recipes
-                </button>
-              </div>
-              <div className="recipe-grid ai-recipes">
-                {candidates.map((recipe) => (
-                  <RecipeCard
-                    key={recipe.id}
-                    recipe={recipe}
-                    inventory={inventory}
-                    saved={saved.some((r) => r.id === recipe.id)}
-                    onOpen={() => {
-                      setDetail(recipe);
-                      setDetailServings(recipe.servings ? String(recipe.servings) : '');
-                    }}
-                    onSave={() => {
-                      if (recipe.source.type === 'ai') openEditor(recipe);
-                      else void saveRecipe(recipe).catch(() => {});
-                    }}
-                    onDiscuss={() => {
-                      if (addToGemini(recipe)) {
-                        setMessage(
-                          'Tell me about ' +
-                            recipe.title +
-                            '. Would it be a good choice for what we discussed?',
-                        );
-                        composerRef.current?.focus();
-                        composerRef.current?.scrollIntoView?.({ block: 'center' });
-                      }
-                    }}
-                  />
-                ))}
-              </div>
-            </section>
-          )}
-          {!readGeminiConnection() && (
-            <div className="assistant-connection-note">
-              <p>
-                Connect Gemini to have the conversation here. You can also copy your kitchen
-                context.
-              </p>
-              <button className="button secondary" onClick={onConfigure}>
-                Connect Gemini
-              </button>
-            </div>
-          )}
-          <button
-            className="text-button assistant-copy-context"
-            onClick={() => {
-              const text = [
-                assistantInventoryMarkdown(inventory, inventoryContext),
-                ...chatRecipes.map(recipeContext),
-              ].join('\n\n');
-              void navigator.clipboard
-                .writeText(text)
-                .then(() => onToast('Kitchen context copied.'))
-                .catch(() =>
-                  setError(
-                    'Clipboard unavailable. Copy for Gemini is also available on your inventory screen.',
-                  ),
-                );
-            }}
-          >
-            <Clipboard size={15} />
-            Copy kitchen context
-          </button>
-        </section>
-      )}
-      {error && page !== 'assistant' && (
+      {page === 'chat' && <Chat inventory={inventory} update={update} onConfigure={onConfigure} />}
+      {error && page !== 'chat' && !importOpen && (
         <p className="form-error hub-error" role="alert">
           {error}
         </p>
-      )}
-      {inventoryContextOpen && (
-        <InventoryContextPicker
-          inventory={inventory}
-          value={inventoryContext}
-          onClose={() => setInventoryContextOpen(false)}
-          onSave={async (next) => {
-            await update((state) => updateAssistantSession(state, { inventoryContext: next }));
-            setInventoryContextOpen(false);
-            onToast('Chat inventory updated.');
-          }}
-        />
       )}
       <Modal
         open={!!detail}
@@ -1555,7 +623,7 @@ export function KitchenHub({
           setAwake(false);
         }}
         title={detail?.title ?? 'Recipe'}
-        description={detail ? (detail.source.name ?? sourceLabels[detail.source.type]) : ''}
+        description={detail ? recipeSource(detail) : ''}
         className="recipe-detail"
       >
         {detail && detailMatch && (
@@ -1597,7 +665,7 @@ export function KitchenHub({
                 className="button secondary"
                 onClick={() => {
                   setDetail(null);
-                  openEditor(detail);
+                  setEditing(detail);
                 }}
               >
                 Edit & save
@@ -1623,30 +691,23 @@ export function KitchenHub({
                 <ShoppingCart size={17} />
                 Make shopping list
               </button>
-              <button
-                className="button secondary"
-                disabled={chatRecipes.some((recipe) => recipe.id === detail.id)}
-                onClick={() => addToGemini(detail)}
-              >
-                <Sparkles size={17} />
-                {chatRecipes.some((recipe) => recipe.id === detail.id)
-                  ? 'Added to Gemini'
-                  : 'Add to Gemini'}
+              <button className="button secondary" onClick={() => discuss(detail)}>
+                <MessageCircle size={17} />
+                Ask about this
               </button>
             </div>
-            {canPersistProviderRecipe(detail) &&
-              saved.some((recipe) => recipe.id === detail.id) && (
-                <button
-                  className="button destructive full-width"
-                  onClick={() => {
-                    setRecipeDeleteError('');
-                    setRecipeToDelete(detail);
-                  }}
-                >
-                  <Trash2 size={17} />
-                  {detail.source.type === 'imported' ? 'Delete recipe' : 'Remove saved recipe'}
-                </button>
-              )}
+            {saved.some((recipe) => recipe.id === detail.id) && (
+              <button
+                className="button destructive full-width"
+                onClick={() => {
+                  setRecipeDeleteError('');
+                  setRecipeToDelete(detail);
+                }}
+              >
+                <Trash2 size={17} />
+                {detail.source.type === 'imported' ? 'Delete recipe' : 'Remove saved recipe'}
+              </button>
+            )}
             <h3>Ingredients</h3>
             <ul className="recipe-ingredient-list">
               {detailMatch.ingredients.map((item, index) => (
@@ -1677,42 +738,6 @@ export function KitchenHub({
                 </li>
               ))}
             </ul>
-            <NutritionDisclosure publisher={!!detail.publisherNutrition}>
-              <RecipeNutrition
-                key={detail.id + recipeNutritionKey(detail)}
-                recipe={detail}
-                mapping={inventory.recipeNutrition?.find((item) => item.recipeId === detail.id)}
-                onSave={async (mapping) => {
-                  await mutate(
-                    (state) => ({
-                      ...state,
-                      recipeNutrition: [
-                        ...(state.recipeNutrition ?? []).filter(
-                          (item) => item.recipeId !== detail.id,
-                        ),
-                        { recipeId: detail.id, ...mapping },
-                      ],
-                    }),
-                    'Nutrition estimate saved.',
-                  );
-                }}
-                onConfigure={onConfigure}
-                onEditRecipe={() => openEditor(detail)}
-              />
-              <button
-                className="text-button"
-                onClick={() => {
-                  if (!addToGemini(detail)) return;
-                  setMessage(
-                    'Help me choose servings of this recipe using my reviewed nutrition targets and recipe nutrition. Ask what share of my daily targets I want for this meal if needed. Keep the original recipe intact and tell me if information is missing.',
-                  );
-                  setDetail(null);
-                  onNavigate('assistant');
-                }}
-              >
-                <Sparkles size={16} /> Ask Gemini about portions
-              </button>
-            </NutritionDisclosure>
             <h3>Let’s cook</h3>
             <label className="hub-preferences">
               <input type="checkbox" checked={awake} onChange={(e) => setAwake(e.target.checked)} />
@@ -1817,34 +842,9 @@ export function KitchenHub({
             >
               Finished cooking · review inventory
             </button>
-            <button
-              className="button secondary full-width"
-              onClick={() => {
-                if (!addToGemini(detail)) return;
-                setDetail(null);
-                onNavigate('assistant');
-                onToast('Recipe attached. Ask Gemini your cooking question.');
-              }}
-            >
-              <Sparkles size={17} />
-              Use this recipe in Gemini
-            </button>
           </>
         )}
       </Modal>
-      {nutritionOpen && (
-        <NutritionTargetsEditor
-          targets={inventory.nutritionTargets}
-          onClose={() => setNutritionOpen(false)}
-          onConfigure={onConfigure}
-          onSave={async (nutritionTargets) => {
-            await mutate(
-              (state) => ({ ...state, nutritionTargets }),
-              'Daily nutrition targets saved.',
-            );
-          }}
-        />
-      )}
       <Modal
         open={!!recipeToDelete}
         onClose={() => {
@@ -1894,22 +894,14 @@ export function KitchenHub({
       <Modal
         open={importOpen}
         onClose={() => {
-          if (!aiBusy) setImportOpen(false);
+          setError('');
+          setImportOpen(false);
         }}
-        title="Bring a recipe into Mise"
-        description="Paste a recipe, add a website link, or attach an image or short video."
+        title="Import a recipe"
+        description="Paste the recipe. You can check everything before it is saved."
         className="recipe-import"
       >
         <div className="item-form">
-          <label>
-            Recipe website <span className="optional">optional</span>
-            <input
-              type="url"
-              value={importUrl}
-              onChange={(e) => setImportUrl(e.target.value)}
-              placeholder="https://…"
-            />
-          </label>
           <label>
             Recipe text
             <textarea
@@ -1921,47 +913,23 @@ export function KitchenHub({
               }
             />
           </label>
-          <label className="upload-label">
-            <Upload size={17} />
-            Screenshot or short video
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
-              onChange={(e) => setMedia(e.target.files?.[0] ?? null)}
-            />
-          </label>
-          {media && <p className="field-note">{media.name} · Up to 1 MB</p>}
-          <p className="field-note">
-            Website import uses published recipe data when available. Gemini extraction flags
-            unclear quantities for review.
-          </p>
           {error && (
             <p className="form-error" role="alert">
               {error}
             </p>
           )}
+          <label>
+            Website <span className="optional">optional</span>
+            <input
+              type="url"
+              value={importUrl}
+              onChange={(e) => setImportUrl(e.target.value)}
+              placeholder="https://…"
+            />
+          </label>
           <div className="form-footer">
-            <button
-              className="button secondary"
-              disabled={aiBusy || !importText.trim()}
-              onClick={() => {
-                void importRecipe(false);
-              }}
-            >
-              Review pasted recipe
-            </button>
-            <button
-              className="button primary"
-              disabled={aiBusy || (!importText.trim() && !importUrl.trim() && !media)}
-              onClick={() => {
-                void importRecipe(true);
-              }}
-            >
-              {aiBusy
-                ? 'Extracting…'
-                : importUrl && !media && !importText
-                  ? 'Import website'
-                  : 'Extract with Gemini'}
+            <button className="button primary" disabled={!importText.trim()} onClick={importRecipe}>
+              Review recipe
             </button>
           </div>
         </div>
@@ -1977,43 +945,6 @@ export function KitchenHub({
           onToast={onToast}
         />
       )}
-      <Modal
-        open={clearChatOpen}
-        onClose={() => setClearChatOpen(false)}
-        title="Clear conversation?"
-        description="Saved recipes and kitchen data remain available."
-      >
-        <p className="settings-note">
-          This removes the conversation and unsaved suggestions from this device.
-        </p>
-        <div className="form-footer">
-          <button className="button secondary" onClick={() => setClearChatOpen(false)}>
-            Keep conversation
-          </button>
-          <button
-            className="button primary"
-            onClick={() => {
-              void mutate((state) => ({
-                ...state,
-                chatHistory: [],
-                assistantSession: {
-                  ...emptyAssistantSession(),
-                  mode: state.assistantSession?.mode ?? 'discover',
-                  inventoryContext: assistantInventoryContextForSession(state.assistantSession),
-                },
-              }))
-                .then(() => {
-                  setClearChatOpen(false);
-                  setChatRecipes([]);
-                  setMessage('');
-                })
-                .catch(() => {});
-            }}
-          >
-            Clear conversation
-          </button>
-        </div>
-      </Modal>
       <Modal
         open={clearShoppingOpen}
         onClose={() => {
@@ -2058,11 +989,7 @@ export function KitchenHub({
         <RecipeEditor
           key={editing.id}
           initial={editing}
-          notes={editingNotes}
-          onClose={() => {
-            setEditing(null);
-            setEditingNotes([]);
-          }}
+          onClose={() => setEditing(null)}
           onSave={(recipe) => saveRecipe(recipe, true)}
         />
       )}

@@ -77,8 +77,7 @@ describe('body scan backup transfer', () => {
     expect(parseProfileBackup(backup).inventory).toEqual(textOnly);
   });
 
-  it('refuses missing originals or mismatched document references rather than losing reports', async () => {
-    await expect(buildProfileBackup(state, memoryStore().store)).rejects.toThrow('missing');
+  it('refuses to restore mismatched document references rather than losing reports', async () => {
     expect(() => parseProfileBackup(buildInventoryBackup(state))).toThrow('missing');
     const backup = validBackup();
     expect(() =>
@@ -90,6 +89,29 @@ describe('body scan backup transfer', () => {
         documents: [{ ...backup.documents![0], name: 'changed.pdf' }],
       }),
     ).toThrow('do not match');
+  });
+
+  it('still backs up the kitchen, and the report text, when an original has gone missing', async () => {
+    const withoutText: BodyScan = {
+      ...scan,
+      id: 'report-two',
+      text: '',
+      file: { ...scan.file!, id: 'original-two' },
+    };
+    const kitchen = {
+      ...state,
+      tools: [{ id: 'pan', name: 'Pan' }],
+      bodyScans: [scan, withoutText],
+    };
+    const { store } = memoryStore([['original-one', new Blob(['changed'])]]);
+    const backup = parseProfileBackup(await buildProfileBackup(kitchen, store));
+    expect(backup.documents).toBeUndefined();
+    expect(backup.inventory.tools).toEqual(kitchen.tools);
+    expect(backup.inventory.bodyScans).toEqual([
+      expect.objectContaining({ id: 'report-one', text: 'Reviewed report text' }),
+      expect.objectContaining({ id: 'report-two', text: expect.stringContaining('example.pdf') }),
+    ]);
+    expect(kitchen.bodyScans[0].file).toEqual(scan.file);
   });
 
   it('stages fresh file IDs and rolls back without touching previous originals', async () => {

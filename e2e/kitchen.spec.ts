@@ -117,20 +117,22 @@ test('Escape closes an open suggestion list before the add dialog', async ({ pag
   await expect(editor).not.toBeVisible();
 });
 
-test('saves unknown quantity across reload and exports Markdown', async ({ page }) => {
+test('saves unknown quantity across reload and copies the inventory from Settings', async ({
+  page,
+}) => {
   await addItem(page, 'Carrots');
   await page.reload();
   await expect(page.getByText('Carrots', { exact: true })).toBeVisible();
   await expect(page.getByText('Quantity unknown', { exact: true })).toBeVisible();
   await openSettings(page);
-  await page.getByRole('button', { name: 'Preview inventory export' }).click();
-  await expect(page.getByLabel('Copyable inventory Markdown')).toHaveValue(
-    /Carrots[^\n]*Quantity unknown/,
-  );
-  await expect(page.getByLabel('Copyable inventory Markdown')).toHaveValue(/Fridge/);
-  const downloadPromise = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Download .md' }).click();
-  expect((await downloadPromise).suggestedFilename()).toMatch(/mise-inventory-.*\.md/);
+  // Reading a clipboard differs between browsers, so check the readable fallback.
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new Error('blocked'));
+  });
+  await page.getByRole('button', { name: 'Copy inventory', exact: true }).click();
+  const text = page.getByRole('textbox', { name: 'Inventory text' });
+  await expect(text).toHaveValue(/Carrots[^\n]*Quantity unknown/);
+  await expect(text).toHaveValue(/Fridge/);
 });
 
 test('keeps purchase batches independent and deducts only the chosen batch', async ({ page }) => {
@@ -168,19 +170,6 @@ test('unknown quantity needs remaining amount and rejects excess deductions', as
   await expect(page.getByRole('alert')).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Update Rice' })).toBeVisible();
   await expect(page.locator('.item-quantity')).toHaveText(/^2 each(?:\s*−1)?$/);
-});
-
-test('selected export contains only chosen ingredients', async ({ page }) => {
-  await addItem(page, 'Carrots', '2');
-  await addItem(page, 'Potatoes', '5');
-  await page.getByRole('button', { name: 'Select', exact: true }).click();
-  await page.getByRole('checkbox', { name: 'Select Carrots in Fridge' }).check();
-  await openSettings(page);
-  await page.getByRole('button', { name: 'Preview inventory export' }).click();
-  await page.getByRole('checkbox', { name: 'Only selected ingredients' }).check();
-  const value = await page.getByLabel('Copyable inventory Markdown').inputValue();
-  expect(value).toContain('Carrots');
-  expect(value).not.toContain('Potatoes');
 });
 
 test('barcode fallback remembers manual identities, requires destinations, and confirms repeat packages', async ({
@@ -268,7 +257,7 @@ test('tools and backup restore work with explicit replacement', async ({ page })
   await expect(page.getByText('Air fryer', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Replace inventory', exact: true }).click();
   await page
-    .getByRole('dialog', { name: 'Your kitchen, your way' })
+    .getByRole('dialog', { name: 'Settings', exact: true })
     .getByRole('button', { name: 'Close', exact: true })
     .click();
   await expect(page.getByText('Air fryer', { exact: true })).not.toBeVisible();
@@ -286,7 +275,7 @@ test('expiration sorting puts missing dates after dated items', async ({ page })
   await expect(page.locator('.item-name strong')).toHaveText('Apples');
 });
 
-async function navigate(page: Page, name: 'Inventory' | 'Recipes' | 'Shopping list' | 'Gemini') {
+async function navigate(page: Page, name: 'Inventory' | 'Recipes' | 'Shopping list') {
   await page
     .getByRole('button', {
       name:
@@ -294,9 +283,7 @@ async function navigate(page: Page, name: 'Inventory' | 'Recipes' | 'Shopping li
           ? /^(?:Shopping list|Shop)$/
           : name === 'Inventory'
             ? /^Inventory$/
-            : name === 'Gemini'
-              ? /^Gemini$/
-              : /^Recipes$/,
+            : /^Recipes$/,
     })
     .filter({ visible: true })
     .first()
@@ -471,16 +458,16 @@ test('combines saved recipes into one shopping shortage and adds a purchase once
   await expect(page.locator('.item-quantity')).toHaveText('300 g');
 });
 
-test('imports pasted recipes through ingredient review without Gemini', async ({ page }) => {
+test('imports pasted recipes through ingredient review as text', async ({ page }) => {
   await navigate(page, 'Recipes');
   await page.getByRole('button', { name: 'Import recipe', exact: true }).click();
-  const importer = page.getByRole('dialog', { name: 'Bring a recipe into Mise' });
+  const importer = page.getByRole('dialog', { name: 'Import a recipe' });
   await importer
     .getByLabel('Recipe text', { exact: true })
     .fill(
       'Egg toast\nServings: 1\nIngredients\n2 eggs\n1 slice bread\nSteps\nFry the eggs.\nToast the bread.',
     );
-  await importer.getByRole('button', { name: 'Review pasted recipe', exact: true }).click();
+  await importer.getByRole('button', { name: 'Review recipe', exact: true }).click();
   const editor = page.getByRole('dialog', { name: 'Review your recipe' });
   await expect(editor.getByLabel('Recipe name', { exact: true })).toHaveValue('Egg toast');
   await expect(
@@ -572,7 +559,7 @@ test('keeps local browsing during provider failure and saves licensed recipes in
   await openSettings(page);
   const download = page.waitForEvent('download');
   await page
-    .getByRole('dialog', { name: 'Your kitchen, your way' })
+    .getByRole('dialog', { name: 'Settings', exact: true })
     .getByRole('button', { name: 'Download backup', exact: true })
     .click();
   const backup = JSON.parse(await readFile((await (await download).path())!, 'utf8')) as {
@@ -584,7 +571,7 @@ test('keeps local browsing during provider failure and saves licensed recipes in
     attribution: 'Wikibooks contributors; adapted for Mise.',
   });
   await page
-    .getByRole('dialog', { name: 'Your kitchen, your way' })
+    .getByRole('dialog', { name: 'Settings', exact: true })
     .getByRole('button', { name: 'Close', exact: true })
     .click();
   await page.route('**/data/wikibooks-recipes.json', (route) => route.abort());
@@ -878,241 +865,4 @@ test('bulk scanning remembers its destination, adds clear matches automatically,
   await expect(
     scanner.getByRole('checkbox', { name: /Add clear matches automatically/ }),
   ).toBeChecked();
-});
-
-test('retains Gemini setup after failed checks, returning from chat and reload, then connects with a bare hostname', async ({
-  page,
-}) => {
-  const hostname = 'mise-test.example.workers.dev';
-  const wrongToken = 'a'.repeat(43);
-  const correctToken = 'b'.repeat(43);
-  let healthChecks = 0;
-  let chatRequests = 0;
-  await page.route(`https://${hostname}/**`, (route) => {
-    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204 });
-    const paired = route.request().headers().authorization === `Bearer ${correctToken}`;
-    if (new URL(route.request().url()).pathname === '/models')
-      return route.fulfill({
-        status: 404,
-        json: { error: { code: 'not_found', message: 'Older test Worker.' } },
-      });
-    if (route.request().url().endsWith('/health')) {
-      healthChecks++;
-      return route.fulfill({
-        status: paired ? 200 : 401,
-        contentType: 'application/json',
-        body: JSON.stringify(
-          paired
-            ? { ok: true, model: 'gemini-3.5-flash-lite' }
-            : {
-                error: {
-                  code: 'unauthorized',
-                  message: 'The Mise access token is missing or incorrect.',
-                },
-              },
-        ),
-      });
-    }
-    expect(paired).toBe(true);
-    chatRequests++;
-    return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        message: 'Ready to help with dinner.',
-        recipes: [],
-        warnings: [],
-        recommendedRecipeIds: [],
-      }),
-    });
-  });
-  await openSettings(page);
-  const settings = page.getByRole('dialog', { name: 'Your kitchen, your way' });
-  const address = settings.getByLabel('Backend address', { exact: true });
-  const token = settings.getByLabel('Pairing token', { exact: true });
-  const connect = settings.getByRole('button', { name: 'Save & check connection', exact: true });
-  await address.fill('example.workers.dev');
-  await token.fill(wrongToken);
-  await connect.click();
-  await expect(settings.getByRole('status')).toContainText('Include the Worker name');
-  expect(healthChecks).toBe(0);
-  await address.fill(hostname);
-  await connect.click();
-  await expect(settings.getByRole('status')).toContainText('access token is missing or incorrect');
-  expect(healthChecks).toBe(1);
-  expect(await page.evaluate(() => localStorage.getItem('mise.gemini.connection.v1'))).toBeNull();
-  await settings.getByRole('button', { name: 'Close', exact: true }).click();
-  await navigate(page, 'Gemini');
-  await page
-    .getByRole('textbox', { name: 'Message Gemini', exact: true })
-    .fill('Help with dinner.');
-  await page.getByRole('button', { name: 'Ask Gemini', exact: true }).click();
-  await expect(settings).toBeVisible();
-  await expect(address).toHaveValue(hostname);
-  await expect(token).toHaveValue(wrongToken);
-  expect(chatRequests).toBe(0);
-  await page.reload();
-  await openSettings(page);
-  await expect(address).toHaveValue(hostname);
-  await expect(token).toHaveValue(wrongToken);
-  const download = page.waitForEvent('download');
-  await settings.getByRole('button', { name: 'Download backup', exact: true }).click();
-  const backup = await readFile((await (await download).path())!, 'utf8');
-  expect(backup).not.toContain(wrongToken);
-  expect(backup).not.toContain(hostname);
-  await token.fill(correctToken);
-  await connect.click();
-  await expect(settings.getByRole('status').filter({ hasText: 'Backend connected' })).toBeVisible();
-  await expect(address).toHaveValue(`https://${hostname}`);
-  expect(healthChecks).toBe(2);
-  expect(
-    await page.evaluate(() => localStorage.getItem('mise.gemini.connection-draft.v1')),
-  ).toBeNull();
-  await settings.getByRole('button', { name: 'Close', exact: true }).click();
-  await navigate(page, 'Gemini');
-  await page
-    .getByRole('textbox', { name: 'Message Gemini', exact: true })
-    .fill('Help with dinner.');
-  await page.getByRole('button', { name: 'Ask Gemini', exact: true }).click();
-  await expect(page.getByText('Ready to help with dinner.', { exact: true })).toBeVisible();
-  expect(chatRequests).toBe(1);
-  await openSettings(page);
-  await expect(settings.getByText(/Connection saved on this device/)).toBeVisible();
-});
-
-test('uses mocked Gemini recipes, keeps follow-up context, bounds history, and excludes pairing from backups', async ({
-  page,
-}) => {
-  test.setTimeout(60_000);
-  const backend = 'https://mise-test.example.workers.dev';
-  const token = 'TEST_MISE_PAIRING_TOKEN_12345678901234567890';
-  const requests: {
-    message: string;
-    inventory: string;
-    recipe?: string;
-    history?: { role: string; text: string }[];
-  }[] = [];
-  let healthChecks = 0;
-  const headers = {
-    'Access-Control-Allow-Origin': 'http://127.0.0.1:5173',
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  };
-  await page.route(`${backend}/**`, (route) => {
-    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    if (new URL(route.request().url()).pathname === '/models')
-      return route.fulfill({
-        status: 404,
-        json: { error: { code: 'not_found', message: 'Older test Worker.' } },
-      });
-    if (route.request().url().endsWith('/health')) {
-      healthChecks++;
-      return route.fulfill({
-        status: 200,
-        headers,
-        contentType: 'application/json',
-        body: JSON.stringify({ ok: true, model: 'gemini-3.5-flash-lite' }),
-      });
-    }
-    const request = route.request().postDataJSON() as (typeof requests)[number];
-    requests.push(request);
-    expect(route.request().headers().authorization).toBe(`Bearer ${token}`);
-    const reply =
-      requests.length === 1
-        ? {
-            message: '',
-            warnings: [],
-            recipes: [
-              {
-                title: 'Free Gemini chicken',
-                servings: 2,
-                ingredients: [
-                  {
-                    name: 'Chicken breast',
-                    quantity: 400,
-                    unit: 'g',
-                    original: '',
-                    optional: false,
-                  },
-                ],
-                steps: ['Cook the chicken thoroughly.'],
-              },
-            ],
-          }
-        : {
-            message:
-              requests.length === 2
-                ? 'Cook in batches. '.repeat(900)
-                : 'Your recipe context is still attached.',
-            recipes: [],
-            warnings: [],
-          };
-    return route.fulfill({
-      status: 200,
-      headers,
-      contentType: 'application/json',
-      body: JSON.stringify(reply),
-    });
-  });
-  await openSettings(page);
-  const settings = page.getByRole('dialog', { name: 'Your kitchen, your way' });
-  await settings.getByLabel('Backend address', { exact: true }).fill(backend);
-  await settings.getByLabel('Pairing token', { exact: true }).fill(token);
-  await settings.getByRole('button', { name: 'Save & check connection', exact: true }).click();
-  await expect(settings.getByText(/Backend connected/)).toBeVisible();
-  expect(healthChecks).toBe(1);
-  await settings.getByRole('button', { name: 'Close', exact: true }).click();
-  await navigate(page, 'Gemini');
-  const message = page.getByRole('textbox', { name: 'Message Gemini', exact: true });
-  const ask = page.getByRole('button', { name: 'Ask Gemini', exact: true });
-  await page.getByRole('button', { name: 'Conversation options', exact: true }).click();
-  await page.getByRole('radio', { name: 'Create a recipe', exact: true }).check();
-  await message.fill('Make me a familiar chicken recipe.');
-  await ask.click();
-  const card = page
-    .locator('.ai-recipes .recipe-card')
-    .filter({ has: page.getByRole('heading', { name: 'Free Gemini chicken', exact: true }) });
-  await expect(card).toBeVisible();
-  await card.getByRole('button', { name: 'Save Free Gemini chicken', exact: true }).click();
-  const editor = page.getByRole('dialog', { name: 'Review your recipe' });
-  await editor.getByRole('button', { name: 'Save recipe', exact: true }).click();
-  await expect(editor).not.toBeVisible();
-  await expect(
-    card.getByRole('button', { name: 'Free Gemini chicken saved', exact: true }),
-  ).toBeDisabled();
-  expect((await storedKitchen(page)).recipes?.[0].ingredients[0].original).toBeUndefined();
-  await card.getByRole('button', { name: 'Ask about this recipe', exact: true }).click();
-  await message.fill('Can I use my frying pan?');
-  await ask.click();
-  await expect(
-    page.locator('.chat-message.assistant').filter({ hasText: 'Cook in batches.' }),
-  ).toBeVisible();
-  await expect(card).toBeVisible();
-  await message.fill('How should I prepare the next portion?');
-  await ask.click();
-  await expect(
-    page.getByText('Your recipe context is still attached.', { exact: true }),
-  ).toBeVisible();
-  expect(requests).toHaveLength(3);
-  expect(requests[1].recipe).toContain('Free Gemini chicken');
-  expect(requests[2].history?.every((item) => item.text.length <= 6000)).toBe(true);
-  expect(
-    requests[2].history?.reduce((total, item) => total + item.text.length, 0),
-  ).toBeLessThanOrEqual(30000);
-  for (const request of requests) {
-    expect(
-      Object.keys(request).every((key) =>
-        ['message', 'inventory', 'tools', 'recipe', 'history'].includes(key),
-      ),
-    ).toBe(true);
-    expect(JSON.stringify(request)).not.toContain(token);
-  }
-  await openSettings(page);
-  const download = page.waitForEvent('download');
-  await settings.getByRole('button', { name: 'Download backup', exact: true }).click();
-  const file = await (await download).path();
-  const backup = await readFile(file!, 'utf8');
-  expect(backup).toContain('Free Gemini chicken');
-  expect(backup).not.toContain(token);
-  expect(backup).not.toContain(backend);
 });

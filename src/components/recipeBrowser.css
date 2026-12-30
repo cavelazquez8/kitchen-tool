@@ -400,41 +400,13 @@
 }
 
 .recipe-browser .recipe-card .button,
-.recipe-browser .recipe-card .icon-button,
-.recipe-browser .recipe-discovery-card .button {
+.recipe-browser .recipe-card .icon-button {
   min-height: 44px;
 }
 
 .recipe-browser .recipe-card .icon-button {
   width: 44px;
   min-width: 44px;
-}
-
-.recipe-browser .recipe-discovery-card {
-  min-width: 0;
-  padding: 20px;
-  border-radius: 20px;
-  background: var(--surface);
-  border-color: var(--separator);
-}
-
-.recipe-browser .recipe-discovery-card h3 {
-  margin-top: 14px;
-  font-size: 19px;
-  font-weight: 580;
-  line-height: 1.35;
-  letter-spacing: -0.25px;
-}
-
-.recipe-browser .recipe-discovery-card p,
-.recipe-browser .recipe-discovery-card small {
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.recipe-browser .recipe-discovery-card .button {
-  margin-top: auto;
-  font-size: 12px;
 }
 
 .recipe-browser .library-more {
@@ -571,8 +543,7 @@
     gap: 14px;
   }
 
-  .recipe-browser .recipe-card,
-  .recipe-browser .recipe-discovery-card {
+  .recipe-browser .recipe-card {
     border-radius: 17px;
   }
 
@@ -580,17 +551,11 @@
     height: 160px;
   }
 
-  .recipe-browser .recipe-art {
-    height: 100px;
-  }
-
-  .recipe-browser .recipe-card-body,
-  .recipe-browser .recipe-discovery-card {
+  .recipe-browser .recipe-card-body {
     padding: 18px;
   }
 
-  .recipe-browser .recipe-title h3,
-  .recipe-browser .recipe-discovery-card h3 {
+  .recipe-browser .recipe-title h3 {
     font-size: 19px;
   }
 

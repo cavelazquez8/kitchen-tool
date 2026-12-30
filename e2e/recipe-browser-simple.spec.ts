@@ -5,12 +5,10 @@ import {
   chooseRecipeFilter,
   chooseRecipeSort,
   clearRecipeFilters,
-  closeRecipeFilters,
   openRecipeFilters,
 } from './helpers/recipeFilters';
 
 const inventoryKey = 'kitchen-wrapper.inventory.v1';
-const backend = 'https://mise.example.workers.dev';
 
 function recipe(
   id: string,
@@ -77,15 +75,11 @@ function cards(page: Page) {
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(
-    ({ inventoryKey, inventory, backend }) => {
+    ({ inventoryKey, inventory }) => {
       if (!localStorage.getItem(inventoryKey))
         localStorage.setItem(inventoryKey, JSON.stringify({ schemaVersion: 1, state: inventory }));
-      localStorage.setItem(
-        'mise.gemini.connection.v1',
-        JSON.stringify({ url: backend, token: 'test_only_' + 'a'.repeat(40) }),
-      );
     },
-    { inventoryKey, inventory, backend },
+    { inventoryKey, inventory },
   );
   await page.route('**/data/wikibooks-recipes.json', (route) =>
     route.fulfill({ json: { version: 1, recipes: bundled } }),
@@ -160,49 +154,4 @@ test('starts with saved recipes and keeps searching, filters, sorting, and reset
   expect(
     await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).state, inventoryKey),
   ).toEqual(inventory);
-});
-
-test('keeps external search explicit and sorts or filters loaded recipes without searching again', async ({
-  page,
-}) => {
-  const requests: { provider: string; query: string; page: number }[] = [];
-  const remote = [
-    recipe('recipeapi:rice', 'Z remote rice plate', ['Rice'], 'Dinner', 'Japanese'),
-    recipe('recipeapi:pasta', 'A remote pasta plate', ['Pasta', 'Tomatoes'], 'Dinner', 'Italian'),
-  ].map((item) => ({ ...item, source: { ...item.source, name: 'RecipeAPI.io' } }));
-  await page.route(`${backend}/recipes/search`, async (route) => {
-    requests.push(route.request().postDataJSON());
-    await route.fulfill({
-      json: {
-        provider: 'recipeapi',
-        storage: 'personal',
-        recipes: remote,
-        page: 1,
-        hasMore: false,
-        warnings: [],
-      },
-    });
-  });
-  await chooseRecipeFilter(page, 'Recipe source', 'RecipeAPI.io');
-  await page.getByRole('textbox', { name: 'Find recipes', exact: true }).fill('dinner');
-  expect(requests).toHaveLength(0);
-  await page.getByRole('button', { name: 'Search RecipeAPI.io', exact: true }).click();
-  await expect(cards(page)).toHaveCount(2);
-  await chooseRecipeSort(page, 'Name');
-  await expect(cards(page).first()).toContainText('A remote pasta plate');
-  await chooseRecipeSort(page, 'Most matches');
-  await expect(cards(page).first()).toContainText('Z remote rice plate');
-  await chooseRecipeFilter(page, 'Recipe cuisine', 'Japanese');
-  await expect(cards(page)).toHaveCount(1);
-  await expect(cards(page)).toContainText('Z remote rice plate');
-  await clearRecipeFilters(page);
-  await expect(cards(page)).toHaveCount(2);
-  const drawer = await openRecipeFilters(page);
-  await expect(drawer.getByRole('combobox', { name: 'Recipe source', exact: true })).toHaveText(
-    'RecipeAPI.io',
-  );
-  await closeRecipeFilters(page);
-  expect(requests).toEqual([
-    expect.objectContaining({ provider: 'recipeapi', query: 'dinner', page: 1 }),
-  ]);
 });
