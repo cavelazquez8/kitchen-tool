@@ -1,0 +1,16 @@
+# Install as ~/.config/systemd/user/mise-gate.service; see docs/local-ai-setup.md.
+[Unit]
+Description=Mise gate: lets only my Mise use the local AI
+After=network.target
+
+[Service]
+EnvironmentFile=%h/.config/mise-gate.env
+ExecStart=/usr/bin/python3 -I %h/.local/share/mise-gate/mise_gate.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target
