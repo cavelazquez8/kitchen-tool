@@ -53,6 +53,9 @@ const PLACE = '(?:the |my )?(fridge|refrigerator|freezer|pantry|cupboard)';
 const ME = "(?:(?:i|we)(?:'ve| have)? )?(?:just |also )?";
 const NOT_FOOD =
   /\b(?:i|you|we|he|she|it|they|this|that|these|those|which|who|what|how|why|when|for|to|from|make|making|cook|cooking|recipes?|but|because|should|could|would|can|please|ideas?|help|something|anything|everything|nothing|dinner|lunch|breakfast|snacks?|food|stuff|things?|hungry|now|today|tomorrow|tonight|yesterday|timer|questions?|home|back|rid|sick|ready|tired|bored|done|time|fun|day|break|hand|advice|problem|guests?|people|friends|company|kids|allerg(?:y|ies)|minutes?|hours?|degrees)\b/i;
+/** “Don’t buy milk” and “no milk” are not milk. “No sugar added jam” is still a jam. */
+const NEGATED =
+  /\b(?:not|never|none|without|cannot|(?:do|did|does|wo|is|are|was|were|has|have|ca|could|would|should)n'?t)\b|\bno\b(?![ -](?:sugar|salt|pulp|fat|bake|boil|cook|knead|added)\b)/i;
 /** “And” inside a name is part of it. */
 const ONE_FOOD =
   /\b(mac(?:aroni)?|half|salt|peanut butter|pork|beans|rice|oil|sweet|cookies|ham|fish|bread|cream|chips) (?:and|&) (cheese|half|pepper|vinegar|jelly|jam|beans|rice|sour|cream|chips|butter|onions?|dip|salsa)\b/gi;
@@ -97,6 +100,21 @@ function inDigits(text: string): string {
     });
 }
 
+/** “Milk eggs bread”, the way a voice keyboard writes it: three or more well-known foods in a row. */
+function runTogether(piece: string): string[] {
+  const words = piece.split(' ');
+  const foods: string[] = [];
+  for (let at = 0; at < words.length;) {
+    let size = Math.min(4, words.length - at);
+    while (size && !KNOWN.has(canonicalIngredientName(words.slice(at, at + size).join(' '))))
+      size -= 1;
+    if (!size) return [piece];
+    foods.push(words.slice(at, at + size).join(' '));
+    at += size;
+  }
+  return foods.length >= 3 ? foods : [piece];
+}
+
 /** Null unless every piece reads like the name of a food. */
 function foodList(text: string): Item[] | null {
   const kept: string[] = [];
@@ -112,9 +130,11 @@ function foodList(text: string): Item[] | null {
     )
     .filter(Boolean);
   if (!pieces.length || pieces.length > 40) return null;
-  const items = pieces.flatMap((piece) => parseItems(piece));
+  const items = pieces.flatMap(runTogether).flatMap((piece) => parseItems(piece));
   return items.length &&
-    items.every(({ name }) => name.split(' ').length <= 5 && !NOT_FOOD.test(name))
+    items.every(
+      ({ name }) => name.split(' ').length <= 5 && !NOT_FOOD.test(name) && !NEGATED.test(name),
+    )
     ? items
     : null;
 }
@@ -294,25 +314,28 @@ export function understand(
     text.match(/^(?:(?:i'm|we're|i am|we are) )?(?:all |completely )?out of (.+)$/i) ??
     text.match(
       new RegExp(
-        `^${ME}(?:ran out of|finished(?: off)?|used up|used all (?:of )?|ate all (?:of )?|drank all (?:of )?|threw (?:out|away)|tossed|no more) ?(.+)$`,
+        `^${ME}(?:ran out of|finished(?: off)?|used up|(?:used|ate|drank|finished)(?: up)? (?:all (?:of )?|(?:the|my|our) (?:last|rest)(?: of)? )|threw (?:out|away)|tossed|no more) ?(.+)$`,
         'i',
       ),
     ) ??
-    text.match(/^no more (.+)$/i) ??
+    text.match(
+      /^(?:(?:i|we)(?:'ve| have)?(?: got)? |there(?:'s| is| are) )?no (?:more )?(.+?)(?: left| anymore)?$/i,
+    ) ??
+    text.match(/^(?:i|we) (?:don't|dont) have (?:any (?:more )?)?(.+?)(?: left| anymore)?$/i) ??
     text.match(/^(.+?) (?:is|are|went) (?:all )?(?:gone|finished|empty|out|bad)$/i);
   if (out) {
     const found = foodsHere(state, out[1]);
     // “Finished 2 eggs” is an amount; “finished the eggs” is all of them.
     if (found) {
       return found.items.some((item) => item.quantity !== null)
-        ? use(found, waiting)
+        ? taken(found, waiting)
         : { kind: 'level', level: 'out', foods: found.foods.map((food) => food.key) };
     }
   }
 
   const used = text.match(new RegExp(`^${ME}(?:used|ate|drank|had|cooked with|took) (.+)$`, 'i'));
   const usedUp = used && foodsHere(state, used[1]);
-  if (usedUp) return use(usedUp, waiting);
+  if (usedUp) return taken(usedUp, waiting);
 
   const got = text.match(
     new RegExp(
@@ -321,6 +344,13 @@ export function understand(
     ),
   );
   const bought = got && foodList(got[1]);
+  // “I got a new job” and “we got married” are conversation. “Got a baguette” is not.
+  if (
+    bought &&
+    /^(?:i|we)\b.*? (?:got|have|added) /i.test(text) &&
+    !bought.some(({ name }) => familiar(state, name))
+  )
+    return { kind: 'news' };
   if (bought)
     return {
       kind: 'got',
@@ -330,12 +360,12 @@ export function understand(
 
   if (RECIPE.test(text) && !ABOUT_RECIPES.test(text)) return { kind: 'recipe' };
 
+  if (NEWS.test(text)) return WANTS_ANSWER.test(text) || waiting ? null : { kind: 'news' };
   const bare = foodList(text);
-  if (bare?.every(({ name }) => familiar(state, name))) return { kind: 'either', items: bare };
-  return NEWS.test(text) && !WANTS_ANSWER.test(text) && !waiting ? { kind: 'news' } : null;
+  return bare?.every(({ name }) => familiar(state, name)) ? { kind: 'either', items: bare } : null;
 }
 
-function use({ foods, items }: { foods: Food[]; items: Item[] }, waiting: boolean): Said | null {
+function taken({ foods, items }: { foods: Food[]; items: Item[] }, waiting: boolean): Said | null {
   // A recipe is still waiting to be counted: these words belong with it, once.
   if (waiting) return null;
   return {

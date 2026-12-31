@@ -68,6 +68,17 @@ describe('understanding everyday sentences', () => {
     ['butter', 'either'],
     ['milk, eggs, sourdough bread', 'either'],
     ['undo', 'undo'],
+    ['I have no milk', 'level'],
+    ['there’s no butter left', 'level'],
+    ['we don’t have any eggs', 'level'],
+    ['used my last egg', 'level'],
+    ['ate the rest of the salsa', 'level'],
+    ['drank a glass of milk', 'news'],
+    ['used half the butter', 'news'],
+    ['got a baguette', 'got'],
+    ['got no sugar added jam', 'got'],
+    ['I got a new job', 'news'],
+    ['we got married', 'news'],
     ['My sister came by and we finished off most of the rice she brought', 'news'],
   ])('%s → %s', (text, expected) => expect(kind(text)).toBe(expected));
 
@@ -82,6 +93,11 @@ describe('understanding everyday sentences', () => {
     'I need help',
     'get rid of the smell',
     'thanks',
+    'don’t buy milk',
+    'dont need eggs',
+    'I didn’t get milk',
+    'we never got the butter',
+    'I have no saffron',
     'Can I use butter instead of oil?',
     '',
   ])('leaves “%s” for the AI', (text) => expect(kind(text)).toBeNull());
@@ -112,6 +128,16 @@ describe('understanding everyday sentences', () => {
     expect(understand('bought mac and cheese and salt and pepper chips', state)).toMatchObject({
       items: [{ name: 'Mac and cheese' }, { name: 'Salt and pepper chips' }],
     });
+    // Spoken lists come without commas. A dish or a kind of food stays whole.
+    expect(understand('got milk eggs peanut butter bread', state)).toMatchObject({
+      items: [{ name: 'Milk' }, { name: 'Eggs' }, { name: 'Peanut butter' }, { name: 'Bread' }],
+    });
+    for (const [said, name] of [
+      ['got rice milk', 'Rice milk'],
+      ['got butter chicken', 'Butter chicken'],
+      ['got chicken noodle soup', 'Chicken noodle soup'],
+    ])
+      expect(understand(said, state)).toMatchObject({ items: [{ name }] });
     expect(understand('90 second timer', state)).toMatchObject({ minutes: 1.5 });
     expect(understand('timer 1 hour for the rice', state)).toMatchObject({
       minutes: 60,
