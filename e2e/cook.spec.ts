@@ -206,6 +206,6 @@ test('says what is missing and shops for it', async ({ page }) => {
   await expect(page.getByText('Not in your kitchen: cilantro.')).toBeVisible();
   await page.getByRole('button', { name: 'Cook this' }).click();
   await page.getByRole('button', { name: 'Cancel cooking' }).click();
-  expect((await saved(page)).cooking).toBeUndefined();
+  await expect.poll(async () => (await saved(page)).cooking).toBeUndefined();
   expect(await amounts(page)).toEqual([12, 1, 3]);
 });
