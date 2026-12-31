@@ -63,6 +63,12 @@ export interface ChatMessage {
   recipe?: Recipe;
   /** How many photos were sent. The pictures themselves are never saved. */
   photos?: number;
+  /** When it was said, so that a new day can start with a clean page. */
+  at?: string;
+  /** Carried out by code. Never sent to the AI, and never counted again as something used. */
+  direct?: true;
+  /** A direct change that was taken back. */
+  undone?: true;
 }
 /** What is being cooked now. It stays until the kitchen is updated or the user discards it. */
 export interface CookingSession {
@@ -417,7 +423,10 @@ export function isInventoryState(value: unknown): value is InventoryState {
           ['user', 'assistant'].includes(item.role as string) &&
           isNonemptyText(item.text) &&
           (item.recipe === undefined || isRecipe(item.recipe)) &&
-          isOptionalAmount(item.photos),
+          isOptionalAmount(item.photos) &&
+          isOptionalText(item.at) &&
+          (item.direct === undefined || item.direct === true) &&
+          (item.undone === undefined || item.undone === true),
       ))
   )
     return false;

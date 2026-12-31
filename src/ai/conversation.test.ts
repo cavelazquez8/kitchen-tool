@@ -3,18 +3,24 @@ import { createLocalRepository } from '../lib/localRepository';
 import type { InventoryState } from '../domain/types';
 import { closeSession } from '../domain/usage';
 import type { Recipe } from '../recipes/types';
+import { understand } from '../domain/say';
 import {
   clearChat,
+  cookedAlready,
   finishSession,
   forgetLastRequest,
   getChatActivity,
+  lastDirect,
   photosOf,
   requestRecipe,
+  sayDirectly,
   sendMessage,
   startCooking,
+  takeBack,
+  tellNews,
   type Kitchen,
 } from './conversation';
-import { sessionMessages, sessionRecipe } from './finish';
+import { sessionMessages, sessionRecipe, sittingTurns } from './finish';
 
 const address = 'https://a.b.ts.net';
 const recipe: Recipe = {
@@ -214,5 +220,71 @@ describe('finishing', () => {
   it('keeps an open session when the chat is cleared', async () => {
     await kitchen.update((state) => clearChat(startCooking(state, { recipe })));
     expect(kitchen.read().cooking?.title).toBe('Omelette');
+  });
+});
+
+describe('saying what happened', () => {
+  const say = (text: string) =>
+    sayDirectly(text, [understand(text, kitchen.read())!], kitchen).then(() =>
+      kitchen.read().chatHistory!.at(-1)!,
+    );
+
+  it('changes the kitchen at once, says so, and takes it back', async () => {
+    const answer = await say('used 2 eggs');
+    expect(answer.text).toBe('− Eggs · 2 · 4 left');
+    expect(eggs()).toBe(4);
+    expect(lastDirect(kitchen.read())).toBe(answer.id);
+    await takeBack(answer.id, kitchen);
+    await takeBack(answer.id, kitchen);
+    expect(eggs()).toBe(6);
+    expect(kitchen.read().chatHistory!.at(-1)!.undone).toBe(true);
+    expect(lastDirect(kitchen.read())).toBeUndefined();
+  });
+
+  it('never sends those words to the AI, and never counts them again', async () => {
+    await say('used 2 eggs');
+    expect(sessionMessages(kitchen.read())).toEqual([]);
+    reply('Hi.');
+    await sendMessage(address, 'Hello', kitchen);
+    expect(bodies[0].messages).toHaveLength(1);
+    expect(JSON.stringify(bodies[0])).not.toContain('used 2 eggs');
+  });
+
+  it('lets the AI sort out loose news, and code change the kitchen', async () => {
+    reply({ changes: [{ what: 'finished', food: 'Eggs', amount: null, unit: 'each' }] });
+    expect(await tellNews(address, 'The kids polished off the eggs', kitchen)).toBe(true);
+    expect(eggs()).toBe(0);
+    expect(kitchen.read().chatHistory!.every((turn) => turn.direct)).toBe(true);
+    expect(getChatActivity().sent).toContain('polished off');
+  });
+
+  it('treats news that changes nothing as talk', async () => {
+    reply({ changes: [] }, 'Nice!');
+    await tellNews(address, 'I ate at a great place', kitchen);
+    expect(kitchen.read().chatHistory!.map((turn) => [turn.text, turn.direct])).toEqual([
+      ['I ate at a great place', undefined],
+      ['Nice!', undefined],
+    ]);
+    expect(eggs()).toBe(6);
+  });
+
+  it('puts the words back when the AI fails, with nothing changed', async () => {
+    reply(new Error('off'));
+    expect(await tellNews(address, 'We ate most of the eggs', kitchen)).toBe(false);
+    expect(kitchen.read().assistantSession!.draft).toBe('We ate most of the eggs');
+    expect(kitchen.read().chatHistory).toEqual([]);
+    expect(eggs()).toBe(6);
+  });
+
+  it('starts a new visit with a clean page, still able to count the last one', async () => {
+    reply(omelette);
+    await requestRecipe(address, 'Dinner', kitchen);
+    const later = Date.now() + 24 * 60 * 60 * 1000;
+    expect(sittingTurns(kitchen.read())).toHaveLength(2);
+    expect(sittingTurns(kitchen.read(), later)).toEqual([]);
+    const written = sessionRecipe(kitchen.read())!;
+    await kitchen.update((state) => cookedAlready(state, written));
+    expect(await finishSession(null, kitchen)).toBe('updated');
+    expect(eggs()).toBe(2);
   });
 });

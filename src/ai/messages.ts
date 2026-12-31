@@ -105,7 +105,7 @@ export function buildMessages(
   const earlier: AiTurn[] = [];
   let room = HISTORY_CHARACTERS;
   let pictures = TURNS_WITH_PHOTOS - (photos.length ? 1 : 0);
-  for (const message of [...history].reverse()) {
+  for (const message of history.filter((turn) => !turn.direct).reverse()) {
     room -= message.text.length;
     if (room < 0) break;
     const images = pictures > 0 ? photosOf(message.id) : [];

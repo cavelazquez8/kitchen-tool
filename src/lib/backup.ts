@@ -119,6 +119,9 @@ export function buildInventoryBackup(state: InventoryState): InventoryBackup {
             text: message.text,
             ...(message.recipe === undefined ? {} : { recipe: copyRecipe(message.recipe) }),
             ...(message.photos === undefined ? {} : { photos: message.photos }),
+            ...(message.at === undefined ? {} : { at: message.at }),
+            ...(message.direct === undefined ? {} : { direct: message.direct }),
+            ...(message.undone === undefined ? {} : { undone: message.undone }),
           })),
         }),
     ...(state.shopFor === undefined

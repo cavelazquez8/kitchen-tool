@@ -8,16 +8,40 @@ import { askAi, LocalAiError } from './localAi';
 import { recipeText } from './messages';
 import { foodLine, UNITS } from './recipe';
 
-/**
- * Everything said since cooking began or, without an open session, since the last one was
- * finished or cancelled. Nothing else that was ever said can change the kitchen.
- */
-export function sessionMessages(state: InventoryState): ChatMessage[] {
+/** Every turn since cooking began or, without an open session, since the last one ended. */
+export function sessionTurns(state: InventoryState): ChatMessage[] {
   const history = state.chatHistory ?? [];
   if (!state.cooking && state.countedThrough === undefined) return [];
   const from = state.cooking ? state.cooking.afterMessageId : state.countedThrough;
   const start = from ? history.findIndex((message) => message.id === from) : -1;
   return history.slice(start + 1);
+}
+
+/**
+ * The turns that can still change the kitchen. What code carried out on the spot is already
+ * counted, and nothing else that was ever said counts at all.
+ */
+export function sessionMessages(state: InventoryState): ChatMessage[] {
+  return sessionTurns(state).filter((turn) => !turn.direct);
+}
+
+/** A longer silence than this and the next visit starts with a clean page. */
+const SITTING_MS = 4 * 60 * 60 * 1000;
+
+/** The turns of this visit. Older ones are folded away, though they may still be counted. */
+export function sittingTurns(state: InventoryState, now = Date.now()): ChatMessage[] {
+  const turns = sessionTurns(state);
+  if (state.cooking) return turns;
+  let next = now;
+  let from = turns.length;
+  while (from > 0) {
+    const { at } = turns[from - 1];
+    // Turns from before times were kept stay with whatever follows them.
+    if (at && next - Date.parse(at) > SITTING_MS) break;
+    if (at) next = Date.parse(at);
+    from--;
+  }
+  return turns.slice(from);
 }
 
 /** The recipe being cooked: the one that was started, or else the last one written. */

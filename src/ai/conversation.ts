@@ -5,12 +5,14 @@ import type {
   InventoryState,
 } from '../domain/types';
 import { todayDate } from '../domain/inventory';
+import { carryOutAll, undoOf, type Outcome, type Said } from '../domain/say';
 import { finishCooking, recipeUses, type FoodUse } from '../domain/usage';
 import type { InventoryReducer } from '../lib/repository';
 import type { Recipe } from '../recipes/types';
 import { askWhatWasUsed, finishRequest, saidSomething, sessionMessages } from './finish';
 import { askAi, LocalAiError } from './localAi';
 import { buildMessages, recipeText, sentText } from './messages';
+import { askForNews, newsRequest } from './news';
 import { recipeRequest, writeRecipe } from './recipe';
 
 const MAX_TURNS = 200;
@@ -65,7 +67,7 @@ export function clearChat(state: InventoryState): InventoryState {
 }
 
 export interface ChatActivity {
-  busy: false | 'chat' | 'recipe' | 'finish';
+  busy: false | 'chat' | 'recipe' | 'finish' | 'news';
   /** The answer so far, while it is being written. */
   text: string;
   error: string;
@@ -115,6 +117,18 @@ function append(state: InventoryState, turn: ChatMessage): InventoryState {
   return { ...state, chatHistory: [...(state.chatHistory ?? []), turn].slice(-MAX_TURNS) };
 }
 
+/** Older chats, from before this was recorded, are taken as dealt with. */
+function countedSoFar(state: InventoryState): string {
+  return state.countedThrough ?? state.chatHistory?.at(-1)?.id ?? '';
+}
+
+function turn(
+  role: ChatMessage['role'],
+  content: Pick<ChatMessage, 'text'> & Partial<ChatMessage>,
+): ChatMessage {
+  return { id: crypto.randomUUID(), role, at: new Date().toISOString(), ...content };
+}
+
 function message(error: unknown): string {
   return error instanceof Error ? error.message : 'Your AI couldn’t answer. Try again.';
 }
@@ -125,11 +139,11 @@ function message(error: unknown): string {
  * newer one is there. Resolves to whether an answer was saved.
  */
 async function exchange(
-  busy: 'chat' | 'recipe',
+  busy: 'chat' | 'recipe' | 'news',
   question: ChatMessage,
   draft: string,
   kitchen: Kitchen,
-  answer: (signal: AbortSignal) => Promise<Pick<ChatMessage, 'text' | 'recipe'>>,
+  answer: (signal: AbortSignal) => Promise<Pick<ChatMessage, 'text' | 'recipe'> | InventoryReducer>,
 ): Promise<boolean> {
   stopper = new AbortController();
   publish({ busy, text: '', error: '' });
@@ -139,7 +153,7 @@ async function exchange(
       append(
         {
           ...updateAssistantSession(state, { draft: '' }),
-          countedThrough: state.countedThrough ?? state.chatHistory?.at(-1)?.id ?? '',
+          countedThrough: countedSoFar(state),
         },
         question,
       ),
@@ -147,7 +161,7 @@ async function exchange(
     saved = true;
     const reply = await answer(stopper.signal);
     await kitchen.update((state) =>
-      append(state, { id: crypto.randomUUID(), role: 'assistant', ...reply }),
+      typeof reply === 'function' ? reply(state) : append(state, turn('assistant', reply)),
     );
     publish({ busy: false, text: '' });
     return true;
@@ -186,12 +200,10 @@ export async function sendMessage(
     photos: images,
     photosOf,
   });
-  const question: ChatMessage = {
-    id: crypto.randomUUID(),
-    role: 'user',
+  const question = turn('user', {
     text: prompt,
     ...(images.length ? { photos: images.length } : {}),
-  };
+  });
   if (images.length) photos.set(question.id, images);
   publish({ sent: sentText(messages) });
   return exchange('chat', question, text, kitchen, async (signal) => {
@@ -201,6 +213,109 @@ export async function sendMessage(
     });
     if (!answer) throw new LocalAiError('Stopped before an answer arrived.');
     return { text: answer };
+  });
+}
+
+/** What a direct change left behind. It lasts as long as the page: Undo is for right after. */
+export interface Aftermath extends Pick<Outcome, 'offer' | 'opened'> {
+  undo?: InventoryReducer;
+  /** Food that was only named, so the person can say what they meant. */
+  named?: string;
+}
+const aftermaths = new Map<string, Aftermath>();
+
+export function aftermathOf(messageId: string): Aftermath | undefined {
+  return aftermaths.get(messageId);
+}
+
+/** Change the kitchen and say so in one save. The words are marked, so they never count again. */
+function carry(state: InventoryState, said: readonly Said[], named?: string): InventoryState {
+  const { state: next, lines, offer, opened } = carryOutAll(state, said);
+  const reply = turn('assistant', { text: lines.join('\n'), direct: true });
+  const changed = next.batches !== state.batches || next.shoppingList !== state.shoppingList;
+  aftermaths.set(reply.id, {
+    offer,
+    opened,
+    ...(changed ? { undo: undoOf(state, next) } : {}),
+    ...(named ? { named } : {}),
+  });
+  return append(next, reply);
+}
+
+/** Something code understood by itself: done at once, with or without the AI. */
+export async function sayDirectly(
+  text: string,
+  said: readonly Said[] | string,
+  kitchen: Kitchen,
+): Promise<void> {
+  const list = typeof said !== 'string' && said.find((item) => item.kind === 'either');
+  await kitchen.update((state) => {
+    const asked = append(
+      {
+        ...updateAssistantSession(state, { draft: '' }),
+        countedThrough: countedSoFar(state),
+      },
+      turn('user', { text: text.trim(), direct: true }),
+    );
+    return typeof said === 'string'
+      ? append(asked, turn('assistant', { text: said, direct: true }))
+      : carry(asked, said, list ? text.trim() : undefined);
+  });
+}
+
+export async function takeBack(messageId: string, kitchen: Kitchen): Promise<void> {
+  const undo = aftermaths.get(messageId)?.undo;
+  if (!undo) return;
+  await kitchen.update((state) => {
+    if (state.chatHistory?.find((item) => item.id === messageId)?.undone) return state;
+    const next = undo(state);
+    return {
+      ...next,
+      chatHistory: next.chatHistory?.map((item) =>
+        item.id === messageId ? { ...item, undone: true as const } : item,
+      ),
+    };
+  });
+}
+
+/** The last direct change that can still be taken back. */
+export function lastDirect(state: InventoryState): string | undefined {
+  return state.chatHistory?.findLast((item) => !item.undone && aftermaths.get(item.id)?.undo)?.id;
+}
+
+/** News in words only the AI can take apart. If it changes nothing, it was just talk. */
+export async function tellNews(address: string, text: string, kitchen: Kitchen): Promise<boolean> {
+  if (activity.busy) return false;
+  const state = kitchen.read();
+  const request = newsRequest(text, state);
+  const question = turn('user', { text: text.trim(), direct: true });
+  publish({ sent: request.text });
+  return exchange('news', question, text, kitchen, async (signal) => {
+    const said = await askForNews(address, request, state, signal);
+    if (said.length) return (current) => carry(current, said);
+    const messages = buildMessages(state.chatHistory ?? [], text, {
+      ...(sharesKitchen(state.assistantSession) ? { kitchen: state } : {}),
+      photosOf,
+    });
+    publish({ sent: sentText(messages) });
+    const answer = await askAi(address, messages, {
+      signal,
+      onText: (partial) => publish({ text: partial }),
+    });
+    if (!answer) throw new LocalAiError('Stopped before an answer arrived.');
+    return (current) =>
+      append(
+        {
+          ...current,
+          chatHistory: current.chatHistory?.map((item) => {
+            if (item.id !== question.id) return item;
+            const talk = { ...item };
+            delete talk.direct;
+            return talk;
+          }),
+        },
+        turn('assistant', { text: answer }),
+      );
   });
 }
 
@@ -219,11 +334,7 @@ export async function requestRecipe(
     publish({ error: message(error) });
     return false;
   }
-  const question: ChatMessage = {
-    id: crypto.randomUUID(),
-    role: 'user',
-    text: wish.trim() || 'Write me a recipe for tonight.',
-  };
+  const question = turn('user', { text: wish.trim() || 'Write me a recipe for tonight.' });
   return exchange('recipe', question, wish, kitchen, async (signal) => {
     const recipe = await writeRecipe(address, request, state, {
       signal,
@@ -231,6 +342,15 @@ export async function requestRecipe(
     });
     return { text: recipeText(recipe), recipe };
   });
+}
+
+/** Cooking that was never formally started: everything said since the last time belongs to it. */
+export function cookedAlready(state: InventoryState, recipe?: Recipe): InventoryState {
+  const next = startCooking(state, recipe ? { recipe } : {});
+  next.cooking = { ...next.cooking! };
+  delete next.cooking.afterMessageId;
+  if (state.countedThrough) next.cooking.afterMessageId = state.countedThrough;
+  return next;
 }
 
 /**
@@ -245,14 +365,7 @@ export async function finishSession(
   try {
     if (!kitchen.read().cooking) {
       if (!sessionMessages(kitchen.read()).length) return 'unclear';
-      // Never formally started: count what was said since the last time.
-      await kitchen.update((state) => {
-        const next = startCooking(state);
-        next.cooking = { ...next.cooking! };
-        delete next.cooking.afterMessageId;
-        if (state.countedThrough) next.cooking.afterMessageId = state.countedThrough;
-        return next;
-      });
+      await kitchen.update((state) => cookedAlready(state));
     }
     const state = kitchen.read();
     const session = state.cooking!;

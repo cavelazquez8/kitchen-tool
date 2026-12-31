@@ -3,7 +3,7 @@ import { askAi, LocalAiError } from './localAi';
 import { UNITS } from './recipe';
 
 /** How food is sold. A unit missing here would be swapped for a wrong one. */
-const SOLD_BY = [
+export const SOLD_BY = [
   ...UNITS.filter((unit) => !['tsp', 'tbsp', 'clove', 'slice', 'pinch', 'handful'].includes(unit)),
   'pint',
   'bag',

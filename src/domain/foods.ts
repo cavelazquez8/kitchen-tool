@@ -296,6 +296,10 @@ export interface IncomingItem {
   shoppingIds?: string[];
 }
 
+/** Packages the recipe parser has no word for, because recipes don't measure in them. */
+const HELD =
+  /^(\d+(?:\.\d+)?)\s+(bags?|jars?|box(?:es)?|tubs?|packs?|loa(?:f|ves))\s+(?:of\s+)?(\D.*)$/i;
+
 /** "2 lb chicken, eggs" becomes two items. Commas inside numbers are left alone. */
 export function parseItems(
   text: string,
@@ -306,6 +310,16 @@ export function parseItems(
     .filter(Boolean)
     .map((line) => {
       const sized = line.match(/^(\d+(?:\.\d+)?)\s+(?:large|medium|small)\s+(.+)$/i);
+      const held = line.match(HELD);
+      if (held)
+        return {
+          name: sentenceCase(held[3].trim()),
+          quantity: Number(held[1]),
+          unit: held[2]
+            .toLowerCase()
+            .replace(/^loaves$/, 'loaf')
+            .replace(/^(box|bag|jar|tub|pack)(?:e?s)$/, '$1'),
+        };
       const parsed = parseIngredientLine(sized ? `${sized[1]} ${sized[2]}` : line);
       return {
         name: sentenceCase(parsed.name),
