@@ -49,7 +49,10 @@ export function finishRequest(state: InventoryState, session: CookingSession) {
         : said.some((turn) => turn.recipe)
           ? 'Only count the dish I actually cooked, not other ideas. If it was a recipe you wrote, list all of its food, in its amounts wherever I said nothing different.'
           : 'Only count the dish I actually cooked, not other ideas.',
-      'Leave out food I skipped or only asked about. Include food I spilled or threw away.',
+      session.recipe
+        ? 'Leave out only food I said I skipped. Asking about a food in the recipe still means I used it.'
+        : 'Leave out food I skipped or only asked about.',
+      'Include food I spilled or threw away.',
       'Give each amount the way I said it. The share is how much of what I had that was, from 0 to 1:',
       'half a bag is 0.5, a splash of milk is about 0.02.',
       'Mark a food finished only if I said I used it all up.',

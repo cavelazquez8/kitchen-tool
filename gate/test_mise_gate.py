@@ -82,8 +82,14 @@ class GateTest(unittest.TestCase):
         self.assertIn(b'two', answer.read())
         self.assertEqual(answer.headers.get_all('Access-Control-Allow-Origin'), [SITE])
         path, headers, body = FakeAi.seen[0]
-        self.assertEqual((path, body), ('/v1/chat/completions', b'{"messages":[]}'))
+        self.assertEqual(path, '/v1/chat/completions')
+        self.assertEqual(json.loads(body), {'messages': [], 'model': 'local-model'})
         self.assertNotIn(ME, str(headers))
+
+    def test_names_a_model_only_when_none_was_asked_for(self):
+        for body in ('{"model":"other"}', 'not json', '[]'):
+            self.send(body=body).read()
+            self.assertEqual(FakeAi.seen.pop()[2], body.encode())
 
     def test_refuses_everyone_else(self):
         refused = {

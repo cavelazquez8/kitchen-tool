@@ -105,16 +105,31 @@ class Gate(BaseHTTPRequestHandler):
         if self.path != '/health':
             self.reply(404, {'error': 'not_found'}, origin)
             return
+        model = self.first_model()
+        self.reply(200, {'ready': model is not None, 'model': model}, origin)
+
+    def first_model(self):
         connection = http.client.HTTPConnection(*self.settings.upstream, timeout=5)
         try:
             connection.request('GET', '/v1/models')
             answer = connection.getresponse()
             models = json.loads(answer.read(262144))['data'] if answer.status == 200 else []
-            self.reply(200, {'ready': bool(models), 'model': models[0]['id'] if models else None}, origin)
+            return models[0]['id'] if models else None
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
-            self.reply(200, {'ready': False, 'model': None}, origin)
+            return None
         finally:
             connection.close()
+
+    def with_model(self, body):
+        """Servers that can switch models need one named. Mise leaves that to this computer."""
+        try:
+            request = json.loads(body)
+        except ValueError:
+            return body
+        if not isinstance(request, dict) or request.get('model'):
+            return body
+        model = self.first_model()
+        return json.dumps({**request, 'model': model}).encode() if model else body
 
     def do_POST(self):
         origin = self.admitted()
@@ -137,7 +152,7 @@ class Gate(BaseHTTPRequestHandler):
             self.reply(429, {'error': 'busy'}, origin)
             return
         try:
-            self.forward(self.rfile.read(int(length)), origin)
+            self.forward(self.with_model(self.rfile.read(int(length))), origin)
         finally:
             self.slots.release()
 
