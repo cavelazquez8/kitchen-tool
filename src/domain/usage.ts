@@ -36,6 +36,50 @@ function setBatch(state: InventoryState, id: string, patch: Partial<Batch>): Inv
   };
 }
 
+/** Two cans from three packages are counted. Part of one can't be, so that one is opened. */
+function wholeOnes({ amount, unit }: FoodUse, known: readonly Purchase[]) {
+  if (amount === null || !isContainer(unit) || !Number.isInteger(amount)) return null;
+  const same = known.find(({ batch }) => canConvert(unit, batch.unit));
+  if (same) return { amount, unit: same.batch.unit };
+  // “2 cans” came out of the cans, not out of the bag of the same food beside them.
+  const word = unit.trim().toLowerCase().replace(/s$/, '');
+  const products = new Set(known.map(({ product }) => product.id));
+  const from =
+    products.size === 1
+      ? known[0]
+      : known.find(({ product }) =>
+          product.name
+            .toLowerCase()
+            .split(/\W+/)
+            .some((part) => part.startsWith(word)),
+        );
+  return from ? { amount, unit: from.batch.unit, only: from.product.id } : null;
+}
+
+/** One line per purchase, even when two lines of a recipe used the same one. */
+function mergeChanges(changes: readonly StockChange[]): StockChange[] {
+  const merged = new Map<string, StockChange>();
+  for (const change of changes) {
+    const first = merged.get(change.batchId);
+    merged.set(
+      change.batchId,
+      first
+        ? {
+            ...change,
+            ...first,
+            amount:
+              first.amount === null || change.amount === null
+                ? null
+                : round(first.amount + change.amount),
+            left: change.left,
+            ...(first.about || change.about ? { about: true } : {}),
+          }
+        : change,
+    );
+  }
+  return [...merged.values()];
+}
+
 /** The amount in a unit this food was bought in: exact, else by usual weight, else by share. */
 function wantedAmount(
   use: FoodUse,
@@ -55,16 +99,7 @@ function wantedAmount(
       if (about !== null) return { amount: about, unit: batch.unit, about: true };
     }
   const first = known[0].batch;
-  // Two cans from three packages are counted. Part of one can't be, so that one is opened.
-  if (isContainer(first.unit))
-    return amount !== null && isContainer(unit) && Number.isInteger(amount)
-      ? {
-          amount,
-          unit: first.unit,
-          // “2 cans” came out of the cans, not out of the bag of the same food beside them.
-          ...(canConvert(unit, first.unit) ? {} : { only: known[0].product.id }),
-        }
-      : null;
+  if (isContainer(first.unit)) return wholeOnes(use, known);
   // Shares only make sense of one total, and "all of it" has its own flag.
   if (!share || share >= 0.95 || !known.every(({ batch }) => canConvert(batch.unit, first.unit)))
     return null;
@@ -156,7 +191,7 @@ export function applyUsage(
     if (!wanted.only && remaining > 1e-3 * wanted.amount)
       notes.push(`${food.name}: you used more than was recorded, so it’s now at zero.`);
   }
-  return { state: next, changes, notes };
+  return { state: next, changes: mergeChanges(changes), notes };
 }
 
 /**
@@ -210,19 +245,20 @@ export function undoCooking(state: InventoryState, sessionId: string): Inventory
     const batch = next.batches.find((item) => item.id === change.batchId);
     if (!batch) continue;
     const patch: Partial<Batch> = {};
+    let quantity = batch.quantity;
     if (change.opened) {
-      // Marked as gone or low on the receipt since: it goes back to how it was.
       patch.level = change.opened === 'full' ? undefined : change.opened;
-      if (batch.quantity === 0 || batch.quantity === (change.left ?? 0) - 1)
-        patch.quantity = change.left;
       if (change.staple) patch.stapleStatus = change.staple;
-    } else if (change.amount === null) {
-      if (batch.quantity === 0) patch.quantity = null;
-    } else if (batch.quantity !== null && canConvert(change.unit, batch.unit)) {
-      patch.quantity = round(
-        batch.quantity + convertQuantity(change.amount, change.unit, batch.unit),
-      );
+      // Answered “Out” on the receipt since.
+      const oneOut = isContainer(batch.unit) && quantity === (change.left ?? 0) - 1;
+      if (quantity === 0 || oneOut) quantity = change.left;
     }
+    if (change.amount === null) {
+      if (batch.quantity === 0) quantity = null;
+    } else if (quantity !== null && canConvert(change.unit, batch.unit)) {
+      quantity = round(quantity + convertQuantity(change.amount, change.unit, batch.unit));
+    }
+    patch.quantity = quantity;
     if (change.staple && batch.stapleStatus === 'empty') patch.stapleStatus = change.staple;
     next = setBatch(next, batch.id, patch);
   }

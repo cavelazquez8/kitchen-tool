@@ -61,7 +61,7 @@ export function UpdatedPage({ inventory }: { inventory: InventoryState }) {
         <div className={`group ${receipt.undone ? 'undone' : ''}`}>
           {receipt.changes.map((change) => {
             const product = productOf(change);
-            if (change.opened)
+            if (change.opened && change.left !== 0)
               return (
                 <div className="ask" key={change.batchId} role="group" aria-label={change.name}>
                   <strong>{change.name}</strong>

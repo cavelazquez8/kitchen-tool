@@ -202,6 +202,13 @@ function PurchaseCard({ purchase, showName }: { purchase: Purchase; showName: bo
   );
 }
 
+const LEVELS: readonly [StapleStatus | null, string][] = [
+  [null, 'Off'],
+  ['stocked', 'Plenty'],
+  ['low', 'Low'],
+  ['empty', 'Out'],
+];
+
 export function FoodPage({ inventory, id }: { inventory: InventoryState; id: string }) {
   const food = groupFoods(inventory).find((item) => item.key === id);
   const [names, setNames] = useState<Record<string, { name?: string; as?: string }>>({});
@@ -298,18 +305,13 @@ export function FoodPage({ inventory, id }: { inventory: InventoryState; id: str
         <section>
           <h2>Always keep some</h2>
           <div className="segments" role="group" aria-label="Always keep some">
-            {(
-              [
-                [null, 'Off'],
-                ['stocked', 'Plenty'],
-                ['low', 'Low'],
-                ['empty', 'Out'],
-              ] as const
-            ).map(([value, label]) => (
-              <button key={label} aria-pressed={level === value} onClick={() => setLevel(value)}>
-                {label}
-              </button>
-            ))}
+            {LEVELS.filter(([value]) => staple || value === null || value === 'stocked').map(
+              ([value, label]) => (
+                <button key={label} aria-pressed={level === value} onClick={() => setLevel(value)}>
+                  {value === 'stocked' && !staple ? 'On' : label}
+                </button>
+              ),
+            )}
           </div>
           <p className="hint">
             For things like salt and oil. Cooking doesn’t subtract from them: you say when they’re

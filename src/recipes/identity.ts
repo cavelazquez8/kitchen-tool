@@ -60,6 +60,7 @@ const ALIASES: Record<string, string> = {
   oatmilk: 'oat milk',
   soymilk: 'soy milk',
   sultana: 'golden raisin',
+  peppers: 'bell pepper',
   'white egg': 'egg',
   'brown egg': 'egg',
   'greek plain yogurt': 'plain greek yogurt',
@@ -277,7 +278,7 @@ function workOutName(value: string): string {
     .trim();
   // "Ground" and "crushed" are intentionally preserved: these can identify a
   // different cut/product (ground beef, crushed tomatoes), rather than a step.
-  // Only the exact word: “peppers” are vegetables.
+  // Only the exact word: “peppers” are vegetables, and mean bell peppers.
   if (/^(?:(?:freshly )?ground |kosher |cracked )?(?:black )?pepper$/.test(name))
     return 'black pepper';
   name = ALIASES[name] ?? name.replace(PREPARATION_PREFIX, '');
@@ -295,6 +296,8 @@ export function canonicalIngredientName(value: string): string {
   if (name === undefined) {
     if (knownNames.size > 50_000) knownNames.clear();
     name = workOutName(value);
+    // Taking one note away can uncover another. A food's key must always lead back to itself.
+    for (let again = workOutName(name); again !== name; again = workOutName(name)) name = again;
     knownNames.set(value, name);
   }
   return name;
