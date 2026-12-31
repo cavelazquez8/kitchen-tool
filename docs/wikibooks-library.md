@@ -1,6 +1,6 @@
 # Wikibooks starter recipe collection
 
-Mise bundles a structured snapshot of the English [Wikibooks Cookbook](https://en.wikibooks.org/wiki/Cookbook:Recipes). It requires no recipe-service account or subscription. The browser downloads the collection when opening Recipes, then searches and matches the complete collection locally. The existing TheMealDB integration provides additional online discovery.
+Mise bundles a structured snapshot of the English [Wikibooks Cookbook](https://en.wikibooks.org/wiki/Cookbook:Recipes). It requires no recipe-service account or subscription. The browser downloads the collection when opening Recipes, then searches and matches the complete collection locally.
 
 The current snapshot includes **3,571 recipes from 3,796 Cookbook recipe pages**. It excludes 225 pages that are unfinished, have unsupported markup, use ingredient tables, contain unparsed ingredient prose, or require combining separate ingredient sections. The snapshot has 935 explicitly recorded serving yields; all other yields remain unknown. See [the generated ingestion report](wikibooks-ingestion-report.json) for the snapshot date, exclusion counts, and exact excluded titles. Category totals also include pages outside the Cookbook namespace, so Wikibooks' displayed category count is larger than the number of pages considered here.
 

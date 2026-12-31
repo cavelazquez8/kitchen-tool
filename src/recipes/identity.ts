@@ -245,7 +245,7 @@ function nounAliases(value: string): string {
 }
 
 /** Exact ingredient identity, without guessing substitutions or preparation yields. */
-export function canonicalIngredientName(value: string): string {
+function workOutName(value: string): string {
   let name = plainName(value)
     .replace(/(?:,?\s+to taste|,?\s+for (?:serving|garnish)|\s*\(optional\))$/, '')
     .replace(PREPARATION_SUFFIX, '')
@@ -264,7 +264,33 @@ export function canonicalIngredientName(value: string): string {
   return name;
 }
 
-const KNOWN = new Set([
+const knownNames = new Map<string, string>();
+
+/** The cookbook asks about the same few thousand names over and over, so answers are kept. */
+export function canonicalIngredientName(value: string): string {
+  let name = knownNames.get(value);
+  if (name === undefined) {
+    if (knownNames.size > 50_000) knownNames.clear();
+    name = workOutName(value);
+    knownNames.set(value, name);
+  }
+  return name;
+}
+
+/**
+ * The name a food goes by among `keys`. "buns" becomes "bun" only when both are there, so
+ * molasses never turns into molasse.
+ */
+export function resolveIngredient(name: string, keys: ReadonlySet<string>): string {
+  const key = canonicalIngredientName(name);
+  if (key.endsWith('es') && keys.has(key.slice(0, -2))) return key.slice(0, -2);
+  if (key.endsWith('s') && keys.has(key.slice(0, -1))) return key.slice(0, -1);
+  if (keys.has(key)) return key;
+  return [`${key}s`, `${key}es`].find((plural) => keys.has(plural)) ?? key;
+}
+
+/** Common foods by their exact names, also used to spot food in a recipe's wording. */
+export const KNOWN: ReadonlySet<string> = new Set([
   ...PRODUCE,
   'egg',
   'milk',

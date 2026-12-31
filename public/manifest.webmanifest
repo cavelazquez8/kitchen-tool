@@ -1,11 +1,11 @@
 {
-  "name": "Mise — Your kitchen, in order",
+  "name": "Mise",
   "short_name": "Mise",
-  "description": "Kitchen inventory and a simpler way to cook with what you have.",
+  "description": "Know what you have, and cook with it.",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",
-  "background_color": "#111613",
-  "theme_color": "#111613",
+  "background_color": "#000000",
+  "theme_color": "#000000",
   "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
 }

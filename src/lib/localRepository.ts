@@ -41,36 +41,23 @@ function readInventory(storage: Storage): InventoryState {
   return parsed.state;
 }
 
-export function createLocalRepository(
-  providedStorage?: Storage,
-  configurationError: string | null = null,
-): InventoryRepository {
+export function createLocalRepository(providedStorage?: Storage): InventoryRepository {
   let storage: Storage | undefined;
   const listeners = new Set<() => void>();
   let snapshot: RepositorySnapshot = {
     state: createEmptyInventory(),
-    mode: 'local',
     status: 'ready',
-    user: null,
-    error: configurationError,
-    cloudConfigured: false,
-    localItemCount: 0,
+    error: null,
   };
 
   function publish(state: InventoryState, error: string | null = null) {
-    snapshot = {
-      ...snapshot,
-      state,
-      status: error ? 'error' : 'ready',
-      error,
-      localItemCount: state.batches.length + state.tools.length,
-    };
+    snapshot = { state, status: error ? 'error' : 'ready', error };
     listeners.forEach((listener) => listener());
   }
 
   try {
     storage = providedStorage ?? window.localStorage;
-    publish(readInventory(storage), configurationError);
+    publish(readInventory(storage));
   } catch {
     publish(snapshot.state, 'Saved inventory could not be read. Your original data has been kept.');
   }
@@ -97,18 +84,27 @@ export function createLocalRepository(
   function save(reducer: (state: InventoryState) => InventoryState, replace = false) {
     const write = async () => {
       const apply = () => {
+        let refused = false;
         try {
           if (!storage)
             throw new Error('Browser storage is unavailable. Check this site’s storage settings.');
           // Read again inside the lock so another tab's latest changes are preserved.
           const current = replace ? createEmptyInventory() : readInventory(storage);
-          const next = reducer(structuredClone(current));
+          let next: InventoryState;
+          try {
+            next = reducer(structuredClone(current));
+          } catch (error) {
+            // The change itself was refused. Storage is fine, and the caller explains why.
+            refused = true;
+            throw error;
+          }
           if (!isInventoryState(next))
             throw new Error('Please check the item details and try again.');
           const document: LocalDocument = { schemaVersion: 1, state: next };
           storage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(document));
           publish(next);
         } catch (error) {
+          if (refused) throw error;
           const message = storageErrorMessage(error);
           publish(snapshot.state, message);
           throw new Error(message);
@@ -139,15 +135,6 @@ export function createLocalRepository(
         return Promise.reject(new Error('That backup is not a valid kitchen inventory.'));
       const replacement = structuredClone(state);
       return save(() => replacement, true);
-    },
-    async signIn() {
-      throw new Error(
-        'Cloud sync has not been configured. Inventory is saved in this browser only.',
-      );
-    },
-    async signOut() {},
-    async importLocal() {
-      throw new Error('Sign in to cloud sync before transferring browser inventory.');
     },
   };
 }

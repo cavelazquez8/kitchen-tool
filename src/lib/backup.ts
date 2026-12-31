@@ -1,4 +1,4 @@
-import { isInventoryState, type InventoryState } from '../domain/types';
+import { isInventoryState, type CookingSession, type InventoryState } from '../domain/types';
 import { copyRecipeMetadata, type Recipe } from '../recipes/types';
 import { copyNutritionValues, copyRecipeNutritionMapping } from '../nutrition/types';
 import { copyBodyScan } from '../profile/types';
@@ -40,6 +40,18 @@ function copyRecipe(recipe: Recipe): Recipe {
  * settings or unknown fields from leaking credentials into transferable backups.
  * User-authored recipe/conversation text remains part of the user's kitchen data.
  */
+function copySession(session: CookingSession): CookingSession {
+  return {
+    id: session.id,
+    title: session.title,
+    startedOn: session.startedOn,
+    ...(session.recipe === undefined ? {} : { recipe: copyRecipe(session.recipe) }),
+    ...(session.servings === undefined ? {} : { servings: session.servings }),
+    ...(session.afterMessageId === undefined ? {} : { afterMessageId: session.afterMessageId }),
+    ...(session.step === undefined ? {} : { step: session.step }),
+  };
+}
+
 export function buildInventoryBackup(state: InventoryState): InventoryBackup {
   if (!isInventoryState(state))
     throw new Error(
@@ -103,7 +115,46 @@ export function buildInventoryBackup(state: InventoryState): InventoryBackup {
             id: message.id,
             role: message.role,
             text: message.text,
+            ...(message.recipe === undefined ? {} : { recipe: copyRecipe(message.recipe) }),
+            ...(message.photos === undefined ? {} : { photos: message.photos }),
           })),
+        }),
+    ...(state.shopFor === undefined
+      ? {}
+      : {
+          shopFor: state.shopFor.map((item) => ({
+            recipe: copyRecipe(item.recipe),
+            ...(item.servings === undefined ? {} : { servings: item.servings }),
+          })),
+        }),
+    ...(state.cooking === undefined
+      ? {}
+      : {
+          cooking: copySession(state.cooking),
+        }),
+    ...(state.countedThrough === undefined ? {} : { countedThrough: state.countedThrough }),
+    ...(state.lastCook === undefined
+      ? {}
+      : {
+          lastCook: {
+            sessionId: state.lastCook.sessionId,
+            title: state.lastCook.title,
+            date: state.lastCook.date,
+            changes: state.lastCook.changes.map((change) => ({
+              batchId: change.batchId,
+              name: change.name,
+              amount: change.amount,
+              unit: change.unit,
+              left: change.left,
+              ...(change.about === undefined ? {} : { about: change.about }),
+              ...(change.staple === undefined ? {} : { staple: change.staple }),
+            })),
+            notes: [...state.lastCook.notes],
+            ...(state.lastCook.undone === undefined ? {} : { undone: state.lastCook.undone }),
+            ...(state.lastCook.session === undefined
+              ? {}
+              : { session: copySession(state.lastCook.session) }),
+          },
         }),
     ...(state.assistantSession === undefined
       ? {}

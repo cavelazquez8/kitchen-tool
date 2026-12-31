@@ -110,38 +110,16 @@ export function uniqueRecipes(recipes: readonly Recipe[]): Recipe[] {
   return [...found.values()];
 }
 
-export interface LocalRecipeFilters {
-  category?: string;
-  cuisine?: string;
-}
-
 /** Search names and ingredients locally; inventory, searches, and saved recipes stay on-device. */
-export function searchLocalRecipes(
-  recipes: readonly Recipe[],
-  query: string,
-  filters: LocalRecipeFilters = {},
-): Recipe[] {
+export function searchLocalRecipes(recipes: readonly Recipe[], query: string): Recipe[] {
   const tokens = canonicalIngredientName(query).split(' ').filter(Boolean);
   return recipes.filter((recipe) => {
-    if (filters.category && recipe.category !== filters.category) return false;
-    if (filters.cuisine && recipe.cuisine !== filters.cuisine) return false;
     if (!tokens.length) return true;
     const searchable = [recipe.title, ...recipe.ingredients.map((ingredient) => ingredient.name)]
       .map(canonicalIngredientName)
       .join(' ');
     return tokens.every((token) => searchable.includes(canonicalIngredientName(token)));
   });
-}
-
-export function recipeFacets(recipes: readonly Recipe[]): {
-  categories: string[];
-  cuisines: string[];
-} {
-  const values = (key: 'category' | 'cuisine') =>
-    [
-      ...new Set(recipes.map((recipe) => recipe[key]).filter((value): value is string => !!value)),
-    ].sort((a, b) => a.localeCompare(b));
-  return { categories: values('category'), cuisines: values('cuisine') };
 }
 
 /** Reset only the public collection cache; useful when retrying a refreshed deployment. */

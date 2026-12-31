@@ -4,9 +4,10 @@ const ADDRESS_KEY = 'mise.local-ai.address.v1';
 /** A silent connection is given up on; a slow answer that keeps arriving is not. */
 const SILENCE_MS = 90_000;
 
+type AiPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 export interface AiTurn {
   role: 'user' | 'assistant';
-  content: string;
+  content: string | AiPart[];
 }
 
 export class LocalAiError extends Error {
@@ -119,7 +120,16 @@ export async function checkAi(address: string): Promise<string> {
 export async function askAi(
   address: string,
   messages: readonly AiTurn[],
-  { signal, onText }: { signal?: AbortSignal; onText?: (text: string) => void } = {},
+  {
+    signal,
+    onText,
+    schema,
+  }: {
+    signal?: AbortSignal;
+    onText?: (text: string) => void;
+    /** Makes the answer JSON of exactly this shape. */
+    schema?: object;
+  } = {},
 ): Promise<string> {
   const silence = new AbortController();
   let timer = setTimeout(() => silence.abort(), SILENCE_MS);
@@ -137,7 +147,17 @@ export async function askAi(
       signal: signal ? AbortSignal.any([signal, silence.signal]) : silence.signal,
       // No system prompt: the model gets the conversation and nothing else. A little
       // thinking measurably improves amounts without a long wait.
-      body: JSON.stringify({ messages, stream: true, reasoning_effort: 'low' }),
+      body: JSON.stringify({
+        messages,
+        stream: true,
+        reasoning_effort: 'low',
+        ...(schema && {
+          response_format: {
+            type: 'json_schema',
+            json_schema: { name: 'answer', strict: true, schema },
+          },
+        }),
+      }),
     });
     if (!response.ok) throw await refusal(response);
     if (!response.body) throw new LocalAiError(UNREACHABLE);

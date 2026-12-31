@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   clearLocalRecipeCache,
   loadLocalRecipes,
-  recipeFacets,
   searchLocalRecipes,
   uniqueRecipes,
 } from './localLibrary';
@@ -171,30 +170,6 @@ describe('local browsing', () => {
     expect(searchLocalRecipes(recipes, 'creme tomatoes')).toEqual([recipes[1]]);
     expect(searchLocalRecipes(recipes, 'rice pasta')).toEqual([]);
     expect(searchLocalRecipes(recipes, '')).toEqual(recipes);
-  });
-
-  it('combines cuisine and category choices with ingredient search', () => {
-    const recipes = [
-      recipe(),
-      { ...recipe('wikibooks:2'), category: 'Soups', cuisine: 'Italian' },
-      { ...recipe('wikibooks:3'), category: 'Main dishes', cuisine: 'Italian' },
-    ];
-    expect(
-      searchLocalRecipes(recipes, 'chicken', { category: 'Main dishes', cuisine: 'Italian' }),
-    ).toEqual([recipes[2]]);
-    expect(searchLocalRecipes(recipes, '', { category: 'Desserts' })).toEqual([]);
-  });
-
-  it('exposes unique sorted category and cuisine choices, omitting missing values', () => {
-    const recipes = [
-      recipe(),
-      { ...recipe('wikibooks:2'), category: 'Soups', cuisine: 'Italian' },
-      { ...recipe('wikibooks:3'), category: undefined, cuisine: undefined },
-    ];
-    expect(recipeFacets(recipes)).toEqual({
-      categories: ['Main dishes', 'Soups'],
-      cuisines: ['American', 'Italian'],
-    });
   });
 
   it('keeps personal edits when the caller gives them priority, without changing its arrays', () => {

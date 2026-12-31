@@ -54,6 +54,49 @@ export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  /** A recipe written for this kitchen, already checked against it by code. */
+  recipe?: Recipe;
+  /** How many photos were sent. The pictures themselves are never saved. */
+  photos?: number;
+}
+/** What is being cooked now. It stays until the kitchen is updated or the user discards it. */
+export interface CookingSession {
+  id: string;
+  title: string;
+  startedOn: string;
+  recipe?: Recipe;
+  servings?: number;
+  /** The last chat message from before cooking began. */
+  afterMessageId?: string;
+  step?: number;
+}
+/** One purchase changed by a cooking session, in that purchase's own unit. */
+export interface StockChange {
+  batchId: string;
+  name: string;
+  /** Taken away, or null when the amount was never known and the food was finished. */
+  amount: number | null;
+  unit: string;
+  left: number | null;
+  about?: boolean;
+  /** A staple that was marked empty, with what it was before. */
+  staple?: StapleStatus;
+}
+/** Kept until the next session, so the update can be read and undone after a reload. */
+export interface CookingReceipt {
+  sessionId: string;
+  title: string;
+  date: string;
+  changes: StockChange[];
+  notes: string[];
+  undone?: boolean;
+  /** What was finished, so an undone update can be entered by hand. */
+  session?: CookingSession;
+}
+/** A recipe the shopping list was made for. */
+export interface ShoppingRecipe {
+  recipe: Recipe;
+  servings?: number;
 }
 /** Controls only the inventory shared with the assistant, never the kitchen itself. */
 export interface AssistantInventoryContext {
@@ -82,7 +125,15 @@ export interface InventoryState {
   recipes?: Recipe[];
   mealPlan?: MealPlanItem[];
   shoppingList?: ShoppingItem[];
+  shopFor?: ShoppingRecipe[];
   chatHistory?: ChatMessage[];
+  cooking?: CookingSession;
+  /**
+   * The last chat message already dealt with, by finishing or cancelling. Only words after it
+   * can change the kitchen. Missing means none can: the chat is from before this was recorded.
+   */
+  countedThrough?: string;
+  lastCook?: CookingReceipt;
   assistantSession?: AssistantSession;
   nutritionTargets?: NutritionTargets;
   recipeNutrition?: (RecipeNutritionMapping & { recipeId: string })[];
@@ -186,6 +237,53 @@ function isNonemptyText(value: unknown): value is string {
 
 function isOptionalText(value: unknown): boolean {
   return value === undefined || isNonemptyText(value);
+}
+
+function isOptionalAmount(value: unknown): boolean {
+  return value === undefined || (typeof value === 'number' && Number.isFinite(value) && value > 0);
+}
+
+function isKnownOrNull(value: unknown): boolean {
+  return value === null || (typeof value === 'number' && Number.isFinite(value) && value >= 0);
+}
+
+export function isCookingSession(value: unknown): value is CookingSession {
+  return (
+    isRecord(value) &&
+    isNonemptyText(value.id) &&
+    isNonemptyText(value.title) &&
+    isDateOnly(value.startedOn) &&
+    (value.recipe === undefined || isRecipe(value.recipe)) &&
+    isOptionalAmount(value.servings) &&
+    isOptionalText(value.afterMessageId) &&
+    (value.step === undefined || (Number.isInteger(value.step) && (value.step as number) >= 0))
+  );
+}
+
+export function isCookingReceipt(value: unknown): value is CookingReceipt {
+  return (
+    isRecord(value) &&
+    isNonemptyText(value.sessionId) &&
+    isNonemptyText(value.title) &&
+    isDateOnly(value.date) &&
+    Array.isArray(value.changes) &&
+    value.changes.every(
+      (change) =>
+        isRecord(change) &&
+        isNonemptyText(change.batchId) &&
+        isNonemptyText(change.name) &&
+        typeof change.unit === 'string' &&
+        isKnownOrNull(change.amount) &&
+        isKnownOrNull(change.left) &&
+        (change.about === undefined || typeof change.about === 'boolean') &&
+        (change.staple === undefined ||
+          ['stocked', 'low', 'empty'].includes(change.staple as string)),
+    ) &&
+    Array.isArray(value.notes) &&
+    value.notes.every((note) => typeof note === 'string') &&
+    (value.undone === undefined || typeof value.undone === 'boolean') &&
+    (value.session === undefined || isCookingSession(value.session))
+  );
 }
 
 /** Reject corrupted remote or imported data instead of silently coercing it. */
@@ -306,10 +404,23 @@ export function isInventoryState(value: unknown): value is InventoryState {
           isRecord(item) &&
           isNonemptyText(item.id) &&
           ['user', 'assistant'].includes(item.role as string) &&
-          isNonemptyText(item.text),
+          isNonemptyText(item.text) &&
+          (item.recipe === undefined || isRecipe(item.recipe)) &&
+          isOptionalAmount(item.photos),
       ))
   )
     return false;
+  if (value.countedThrough !== undefined && typeof value.countedThrough !== 'string') return false;
+  if (
+    value.shopFor !== undefined &&
+    (!Array.isArray(value.shopFor) ||
+      !value.shopFor.every(
+        (item) => isRecord(item) && isRecipe(item.recipe) && isOptionalAmount(item.servings),
+      ))
+  )
+    return false;
+  if (value.cooking !== undefined && !isCookingSession(value.cooking)) return false;
+  if (value.lastCook !== undefined && !isCookingReceipt(value.lastCook)) return false;
   if (value.nutritionTargets !== undefined && !isNutritionTargets(value.nutritionTargets))
     return false;
   if (value.assistantSession !== undefined && !isAssistantSession(value.assistantSession))

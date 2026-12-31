@@ -10,8 +10,6 @@ describe('browser inventory persistence', () => {
     await repository.update((state) => ({ ...state, tools: [{ id: 'pan', name: 'Frying pan' }] }));
     const reloaded = createLocalRepository();
     expect(reloaded.getSnapshot().state.tools).toEqual([{ id: 'pan', name: 'Frying pan' }]);
-    expect(reloaded.getSnapshot().mode).toBe('local');
-    expect(reloaded.getSnapshot().cloudConfigured).toBe(false);
   });
 
   it('applies queued updates to the latest saved state', async () => {

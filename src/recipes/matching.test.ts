@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Batch, InventoryState } from '../domain/types';
 import type { Recipe } from './types';
-import {
-  buildShoppingList,
-  canonicalIngredientName,
-  matchRecipe,
-  rankRecipes,
-  readinessBadge,
-} from './matching';
+import { buildShoppingList, canonicalIngredientName, matchRecipe, rankRecipes } from './matching';
 
 function inventory(
   name: string,
@@ -74,7 +68,7 @@ describe('quantity-aware recipe matching', () => {
       'missing',
     );
   });
-  it('flags unknown amounts, package contents, and mass-volume conversions', () => {
+  it('flags unknown amounts, package contents, and close mass-volume estimates', () => {
     expect(
       matchRecipe(
         recipe(),
@@ -89,9 +83,11 @@ describe('quantity-aware recipe matching', () => {
         options,
       ).status,
     ).toBe('check');
-    expect(matchRecipe(recipe(1, 'cup'), inventory('Chicken breast'), options).status).toBe(
-      'check',
-    );
+    // A cup weighs about 140 g: 150 g is too close to call, and 500 g is plainly enough.
+    const cup = (quantity: number) =>
+      matchRecipe(recipe(1, 'cup'), inventory('Chicken breast', [{ quantity }]), options).status;
+    expect(cup(150)).toBe('check');
+    expect(cup(500)).toBe('ready');
     expect(matchRecipe(recipe(null), inventory('Chicken breast'), options).status).toBe('check');
   });
   it('does not let an unrelated unknown batch obscure sufficient known amounts', () => {
@@ -359,6 +355,16 @@ describe('shopping list calculation', () => {
       buildShoppingList([{ recipe: count }, { recipe: weight }], fullyRecorded, options).items,
     ).toEqual([]);
   });
+  it('counts one stock once when recipes name it differently', () => {
+    const single = recipe(2, 'each', 'hot dog bun');
+    const plural = recipe(2, 'each', 'hot dog buns', { id: 'plural' });
+    const { items } = buildShoppingList(
+      [{ recipe: single }, { recipe: plural }],
+      inventory('Hot dog buns', [{ quantity: 3, unit: 'each' }]),
+      options,
+    );
+    expect(items).toMatchObject([{ quantity: 1, required: 4, available: 3 }]);
+  });
   it('aggregates overlapping selected recipes and aliases before subtracting', () => {
     const first = recipe(0.2, 'kg', 'Chicken breasts');
     const second = recipe(200, 'g', 'Chicken breast', { id: 'other' });
@@ -385,23 +391,6 @@ describe('shopping list calculation', () => {
       options,
     );
     expect(result.items[0]).toMatchObject({ name: 'Salt', quantity: null, status: 'check' });
-  });
-});
-
-describe('readiness badge', () => {
-  it('reserves "Almost ready" for short lists and keeps the ranking status intact', () => {
-    expect(readinessBadge({ status: 'ready', missingCount: 0 }).label).toBe('Ready to cook');
-    expect(readinessBadge({ status: 'check', missingCount: 0 }).label).toBe('Check quantities');
-    expect(readinessBadge({ status: 'almost', missingCount: 1 })).toEqual({
-      tone: 'almost',
-      label: 'Almost ready',
-    });
-    expect(readinessBadge({ status: 'almost', missingCount: 2 }).label).toBe('Almost ready');
-    expect(readinessBadge({ status: 'almost', missingCount: 3 })).toEqual({
-      tone: 'shopping',
-      label: 'Needs shopping',
-    });
-    expect(readinessBadge({ status: 'almost', missingCount: 31 }).label).toBe('Needs shopping');
   });
 });
 

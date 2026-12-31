@@ -1,10 +1,10 @@
 import { defineConfig } from '@playwright/test';
 
-// A port of its own, so a different project's dev server is never tested by mistake.
+// Tests the built app, on a port of its own so another project is never tested by mistake.
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
-  workers: 2,
+  workers: process.env.CI ? 2 : 4,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   reporter: process.env.CI ? 'github' : 'list',
@@ -26,9 +26,10 @@ export default defineConfig({
     { name: 'desktop', use: { viewport: { width: 1440, height: 960 } } },
   ],
   webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 5187 --strictPort',
+    command:
+      'npx vite build --logLevel error && npx vite preview --host 127.0.0.1 --port 5187 --strictPort',
     url: 'http://127.0.0.1:5187',
     reuseExistingServer: !process.env.CI,
-    timeout: 30_000,
+    timeout: 60_000,
   },
 });

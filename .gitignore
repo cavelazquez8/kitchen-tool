@@ -3,7 +3,6 @@ dist/
 coverage/
 test-results/
 playwright-report/
-.firebase/
 *-debug.log
 .env
 .env.*
