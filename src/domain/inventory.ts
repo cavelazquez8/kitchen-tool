@@ -246,18 +246,24 @@ function unitKey(unit: string): string {
   return unit.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-/** Never guesses package weights or converts volume to mass. */
-export function convertQuantity(amount: number, fromUnit: string, toUnit: string): number {
-  if (!Number.isFinite(amount) || amount < 0) fail('Enter a valid amount.');
+/** Never guesses package weights or converts volume to mass: `null` when they can't be compared. */
+export function converted(amount: number, fromUnit: string, toUnit: string): number | null {
+  if (!Number.isFinite(amount) || amount < 0) return null;
   const from = unitKey(fromUnit);
   const to = unitKey(toUnit);
   if (from === to) return amount;
   const source = UNITS.get(from);
   const destination = UNITS.get(to);
-  if (!source || !destination || source.family !== destination.family) {
-    fail(`Use the recorded unit (${toUnit || 'items'}) or enter the amount remaining.`);
-  }
+  if (!source || !destination || source.family !== destination.family) return null;
   return (amount * source.factor) / destination.factor;
+}
+
+export function convertQuantity(amount: number, fromUnit: string, toUnit: string): number {
+  if (!Number.isFinite(amount) || amount < 0) fail('Enter a valid amount.');
+  return (
+    converted(amount, fromUnit, toUnit) ??
+    fail(`Use the recorded unit (${toUnit || 'items'}) or enter the amount remaining.`)
+  );
 }
 
 export function useBatch(

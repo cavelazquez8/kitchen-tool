@@ -1,7 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Batch, InventoryState } from '../domain/types';
 import type { Recipe } from './types';
-import { buildShoppingList, canonicalIngredientName, matchRecipe, rankRecipes } from './matching';
+import {
+  buildShoppingList,
+  canonicalIngredientName,
+  matchRecipe,
+  rankGently,
+  rankRecipes,
+} from './matching';
 
 function inventory(
   name: string,
@@ -39,6 +45,26 @@ function recipe(
   };
 }
 const options = { today: '2026-10-10' };
+
+describe('ranking without holding up the screen', () => {
+  const state = inventory('Chicken breasts');
+  const recipes = Array.from({ length: 300 }, (_, index) =>
+    recipe((index % 7) * 100 || null, 'g', index % 3 ? 'Chicken breast' : 'Tofu', {
+      id: `recipe:${index}`,
+      title: `Dinner ${index % 50}`,
+    }),
+  );
+  it('comes to the same order as ranking in one go', async () => {
+    const gently = await rankGently(recipes, state, options, () => false);
+    expect(gently).toEqual(rankRecipes(recipes, state, options));
+  });
+  it('gives up as soon as nobody is waiting for it', async () => {
+    let clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += 10));
+    expect(await rankGently(recipes, state, options, () => true)).toBeNull();
+    vi.restoreAllMocks();
+  });
+});
 
 describe('quantity-aware recipe matching', () => {
   it('combines compatible batches and computes a fractional shortage', () => {

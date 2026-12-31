@@ -551,8 +551,13 @@ const STAND_INS: [wanted: RegExp, used: RegExp][] = [
   [/^gochujang$/, /\bpaste hot pepper$|\bhot pepper paste$/],
 ];
 
+/** What may be used for `wanted`. Most foods have no stand-in, so there is nothing more to test. */
+export function standInsFor(wanted: string): RegExp[] {
+  return STAND_INS.filter(([from]) => from.test(wanted)).map(([, used]) => used);
+}
+
 export function canStandIn(wanted: string, used: string): boolean {
-  return STAND_INS.some(([from, to]) => from.test(wanted) && to.test(used));
+  return standInsFor(wanted).some((to) => to.test(used));
 }
 
 function identityLabel(name: string): string {

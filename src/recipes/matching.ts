@@ -1,25 +1,18 @@
 import { approximate } from '../domain/approximate';
-import { convertQuantity } from '../domain/inventory';
+import { converted } from '../domain/inventory';
 import type { Batch, InventoryState } from '../domain/types';
 import type { Recipe, RecipeIngredient, RecipeSelection } from './types';
 
 import { isAssumed, isContainer } from '../domain/stock';
 import {
   canonicalIngredientName,
-  canStandIn,
   relatedIngredientNames,
   resolveIngredient,
+  standInsFor,
 } from './identity';
 
 export { canonicalIngredientName } from './identity';
 
-function converted(amount: number, from: string, to: string): number | null {
-  try {
-    return convertQuantity(amount, from, to);
-  } catch {
-    return null;
-  }
-}
 function localDate(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -89,6 +82,8 @@ interface InventoryIndex {
   own: (name: string) => string;
   assumed: Set<string>;
   today: string;
+  /** The last day that still counts as soon. */
+  soon: string;
 }
 
 /** Resolve product names once per library ranking, rather than for every recipe line. */
@@ -120,8 +115,15 @@ function indexInventory(inventory: InventoryState, options: MatchOptions): Inven
     batches.push(batch);
     byIngredient.set(key, batches);
   }
-  const index = { byIngredient, resolve: own, own, assumed, today: options.today ?? localDate() };
-  const here = (key: string) => eligibleBatches(index, key, options).batches.length > 0;
+  const today = options.today ?? localDate();
+  const cutoff = new Date(`${today}T12:00:00Z`);
+  cutoff.setUTCDate(cutoff.getUTCDate() + 3);
+  const soon = cutoff.toISOString().slice(0, 10);
+  const index = { byIngredient, resolve: own, own, assumed, today, soon };
+  const stocked = [...byIngredient.keys()].filter(
+    (key) => eligibleBatches(index, key, options).batches.length > 0,
+  );
+  const here = (key: string) => stocked.includes(key);
   const found = new Map<string, string>();
   const find = (name: string) => {
     const exact = own(name);
@@ -132,7 +134,9 @@ function indexInventory(inventory: InventoryState, options: MatchOptions): Inven
     for (const either of name.replace(/\([^)]*\)/g, '').split(/\s+or\s+|\s*\/\s*/i)) {
       const key = own(either);
       if (here(key)) return key;
-      const other = [...byIngredient.keys()].find((used) => canStandIn(key, used) && here(used));
+      const standIns = standInsFor(key);
+      const other =
+        standIns.length && stocked.find((used) => standIns.some((stand) => stand.test(used)));
       if (other) return other;
     }
     return exact;
@@ -382,10 +386,7 @@ function matchIndexedRecipe(
       )
       .map((demand) => canonicalIngredientName(demand.ingredient.name)),
   ).size;
-  const today = index.today;
-  const cutoff = new Date(`${today}T12:00:00Z`);
-  cutoff.setUTCDate(cutoff.getUTCDate() + 3);
-  const soon = cutoff.toISOString().slice(0, 10);
+  const { today, soon } = index;
   const useSoonCount = demands.filter((demand) =>
     eligibleBatches(index, index.resolve(demand.ingredient.name), options).batches.some(
       (batch) => batch.expiresOn && batch.expiresOn >= today && batch.expiresOn <= soon,
@@ -404,25 +405,64 @@ function matchIndexedRecipe(
   };
 }
 
+const TITLES = new Intl.Collator();
+const TIER = { ready: 0, check: 1, almost: 2 };
+function inOrder(matches: RecipeMatch[], options: MatchOptions): RecipeMatch[] {
+  return matches.sort(
+    (a, b) =>
+      TIER[a.status] - TIER[b.status] ||
+      a.missingCount - b.missingCount ||
+      b.matchedCount - a.matchedCount ||
+      (options.prioritizeExpiration ? b.useSoonCount - a.useSoonCount : 0) ||
+      a.uncertainCount - b.uncertainCount ||
+      TITLES.compare(a.recipe.title, b.recipe.title),
+  );
+}
+
 export function rankRecipes(
   recipes: readonly Recipe[],
   inventory: InventoryState,
   options: MatchOptions = {},
 ): RecipeMatch[] {
   const index = indexInventory(inventory, options);
-  return recipes
-    .map((recipe) => matchIndexedRecipe(recipe, index, options))
-    .sort((a, b) => {
-      const tier = { ready: 0, check: 1, almost: 2 };
-      return (
-        tier[a.status] - tier[b.status] ||
-        a.missingCount - b.missingCount ||
-        b.matchedCount - a.matchedCount ||
-        (options.prioritizeExpiration ? b.useSoonCount - a.useSoonCount : 0) ||
-        a.uncertainCount - b.uncertainCount ||
-        a.recipe.title.localeCompare(b.recipe.title)
-      );
-    });
+  return inOrder(
+    recipes.map((recipe) => matchIndexedRecipe(recipe, index, options)),
+    options,
+  );
+}
+
+/** Lets taps, frames and answers go first, without the pause a timer would add each time. */
+function breathe(): Promise<unknown> {
+  const { scheduler } = globalThis as {
+    scheduler?: { postTask?: (work: () => void, how: { priority: string }) => Promise<void> };
+  };
+  return (
+    scheduler?.postTask?.(() => {}, { priority: 'background' }) ??
+    new Promise((resolve) => setTimeout(resolve))
+  );
+}
+
+/**
+ * The same, for thousands of recipes: a few milliseconds at a time, so the screen never waits.
+ * Resolves to nothing once `stopped`.
+ */
+export async function rankGently(
+  recipes: readonly Recipe[],
+  inventory: InventoryState,
+  options: MatchOptions,
+  stopped: () => boolean,
+): Promise<RecipeMatch[] | null> {
+  const index = indexInventory(inventory, options);
+  const matches: RecipeMatch[] = [];
+  let since = performance.now();
+  for (const recipe of recipes) {
+    matches.push(matchIndexedRecipe(recipe, index, options));
+    if (performance.now() - since < 10) continue;
+    await breathe();
+    if (stopped()) return null;
+    since = performance.now();
+  }
+  return inOrder(matches, options);
 }
 
 export interface ShoppingRequirement {
