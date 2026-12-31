@@ -55,3 +55,14 @@ export async function act(
     return false;
   }
 }
+
+/** For work that saves by itself. Resolves to whether it did, and says so when it didn't. */
+export async function attempt(work: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await work();
+    return true;
+  } catch (error) {
+    showToast({ text: error instanceof Error ? error.message : 'Could not save. Try again.' });
+    return false;
+  }
+}

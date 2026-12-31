@@ -1,15 +1,18 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ScanLine, X } from 'lucide-react';
+import { useGlide } from '../app/motion';
+import { lastPlace } from '../app/place';
 import { go, path } from '../app/router';
 import { act } from '../app/store';
-import { parseItems, shortAmount } from '../domain/foods';
-import { addToList, ranOut, stopShoppingFor } from '../domain/shopping';
+import { addIncoming, parseItems, shortAmount } from '../domain/foods';
+import { undoOf } from '../domain/say';
+import { addToList, boughtItems, ranOut, stopShoppingFor } from '../domain/shopping';
 import type { InventoryState, ShoppingItem } from '../domain/types';
-import { PageHeader } from './parts';
+import { Heading, PageHeader } from './parts';
 
 function ShoppingRow({ item }: { item: ShoppingItem }) {
   return (
-    <div className="row shopping">
+    <div className="row shopping" data-flip={item.id} data-checked={item.checked || undefined}>
       <label className="check">
         <input
           type="checkbox"
@@ -27,9 +30,12 @@ function ShoppingRow({ item }: { item: ShoppingItem }) {
         <span className="row-main">
           <span className="row-title">{item.name}</span>
         </span>
-        <span className="row-value">
-          {item.quantity !== null && shortAmount(item.quantity, item.unit)}
-        </span>
+        {item.quantity !== null && (
+          <>
+            <span className="leader" aria-hidden="true" />
+            <span className="row-value">{shortAmount(item.quantity, item.unit)}</span>
+          </>
+        )}
       </label>
       <button
         className="icon-button"
@@ -48,9 +54,23 @@ function ShoppingRow({ item }: { item: ShoppingItem }) {
           )
         }
       >
-        <X size={20} />
+        <X size={18} />
       </button>
     </div>
+  );
+}
+
+/** Places are guessed the way they always are, and Undo is right there. */
+async function putAway(count: number): Promise<void> {
+  let undo: ReturnType<typeof undoOf> | undefined;
+  await act(
+    (state) => {
+      const next = addIncoming(state, boughtItems(state, lastPlace()));
+      undo = undoOf(state, next);
+      return next;
+    },
+    count === 1 ? 'Put away.' : `${count} foods put away.`,
+    (state) => undo?.(state) ?? state,
   );
 }
 
@@ -63,11 +83,13 @@ export function ShopPage({ inventory }: { inventory: InventoryState }) {
   const waiting = bought.filter((item) => !item.addedBatchId);
   const suggestions = ranOut(inventory).slice(0, 8);
   const recipes = inventory.shopFor ?? [];
+  const page = useRef<HTMLDivElement>(null);
+  useGlide(page, inventory.shoppingList);
   return (
-    <>
+    <div className="page" ref={page}>
       <PageHeader title="Shop">
         <button className="button" onClick={() => go('add', 'scan')}>
-          <ScanLine size={20} aria-hidden="true" /> Scan
+          <ScanLine size={18} aria-hidden="true" /> Scan
         </button>
       </PageHeader>
       <form
@@ -76,7 +98,10 @@ export function ShopPage({ inventory }: { inventory: InventoryState }) {
           event.preventDefault();
           const items = parseItems(text);
           if (!items.length) return;
-          void act((state) => addToList(state, items)).then((saved) => saved && setText(''));
+          // Whatever was typed since then stays.
+          void act((state) => addToList(state, items)).then(
+            (saved) => saved && setText((now) => (now === text ? '' : now)),
+          );
         }}
       >
         <input
@@ -121,7 +146,7 @@ export function ShopPage({ inventory }: { inventory: InventoryState }) {
       )}
       {suggestions.length > 0 && (
         <section>
-          <h2>Ran out</h2>
+          <Heading>Ran out</Heading>
           <div className="chips">
             {suggestions.map((name) => (
               <button
@@ -139,7 +164,7 @@ export function ShopPage({ inventory }: { inventory: InventoryState }) {
       )}
       {bought.length > 0 && (
         <section>
-          <h2>In your basket</h2>
+          <Heading count={bought.length}>In your basket</Heading>
           <div className="group">
             {bought.map((item) => (
               <ShoppingRow key={item.id} item={item} />
@@ -147,9 +172,14 @@ export function ShopPage({ inventory }: { inventory: InventoryState }) {
           </div>
           <div className="dock">
             {waiting.length > 0 ? (
-              <button className="button primary wide" onClick={() => go('add', 'bought')}>
-                Put away {waiting.length}
-              </button>
+              <div className="buttons even">
+                <button className="button" onClick={() => go('add', 'bought')}>
+                  Check amounts
+                </button>
+                <button className="button primary" onClick={() => void putAway(waiting.length)}>
+                  Put away {waiting.length}
+                </button>
+              </div>
             ) : (
               <button
                 className="button wide"
@@ -173,6 +203,6 @@ export function ShopPage({ inventory }: { inventory: InventoryState }) {
           </div>
         </section>
       )}
-    </>
+    </div>
   );
 }

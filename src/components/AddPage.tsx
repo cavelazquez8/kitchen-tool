@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, ScanLine, X } from 'lucide-react';
-import { readGroceries } from '../ai/groceries';
-import { readAiAddress } from '../ai/localAi';
 import { UNITS } from '../ai/recipe';
-import { readDraft, writeDraft } from '../app/draft';
+import { changeDraft, useDraft } from '../app/draft';
+import { putAwayFromPhoto, useGroceryPhoto } from '../app/groceryPhoto';
 import { readPhoto } from '../app/photo';
+import { lastPlace, rememberPlace } from '../app/place';
 import { go, back, replace, type Route } from '../app/router';
 import { act } from '../app/store';
 import {
@@ -15,65 +15,37 @@ import {
   parseItems,
   type IncomingItem,
 } from '../domain/foods';
-import {
-  LOCATION_LABELS,
-  STORAGE_LOCATIONS,
-  type InventoryState,
-  type StorageLocation,
-} from '../domain/types';
+import { boughtItems } from '../domain/shopping';
+import { LOCATION_LABELS, STORAGE_LOCATIONS, type InventoryState } from '../domain/types';
 import { FOOD_CATALOG } from '../recipes/catalog';
 import { ScanPage } from './ScanPage';
-import { PageHeader } from './parts';
-
-const PLACE_KEY = 'mise.last-place.v1';
-
-function lastPlace(): StorageLocation {
-  try {
-    const saved = localStorage.getItem(PLACE_KEY) as StorageLocation;
-    return STORAGE_LOCATIONS.includes(saved) ? saved : 'fridge';
-  } catch {
-    return 'fridge';
-  }
-}
-
-/** Ticked shopping rows, ready to be given a place. */
-function fromShopping(inventory: InventoryState, waiting: readonly IncomingItem[]): IncomingItem[] {
-  const taken = new Set(waiting.flatMap((item) => item.shoppingIds ?? []));
-  return (inventory.shoppingList ?? [])
-    .filter((row) => row.checked && !row.addedBatchId && !taken.has(row.id))
-    .map((row) => ({
-      ...incomingItem(inventory, { ...row, unit: row.unit || 'each' }, lastPlace()),
-      shoppingIds: [row.id],
-    }));
-}
+import { Mark, PageHeader, Segments } from './parts';
 
 export function AddPage({ inventory, route }: { inventory: InventoryState; route: Route }) {
-  const [items, setItems] = useState<IncomingItem[]>(() => {
-    const waiting = readDraft();
-    return route.id === 'bought' ? [...waiting, ...fromShopping(inventory, waiting)] : waiting;
-  });
+  const items = useDraft();
   const [text, setText] = useState(route.id === 'name' ? route.part : '');
   const [error, setError] = useState('');
-  const [reading, setReading] = useState(false);
-  const [sent, setSent] = useState('');
+  const photo = useGroceryPhoto();
   const [saving, setSaving] = useState(false);
   // Opened straight from another screen, scanning has no Add page behind it to go back to.
   const scanFirst = useRef(route.id === 'scan');
-  const stopReading = useRef<AbortController | null>(null);
   const picker = useRef<HTMLInputElement>(null);
-  useEffect(() => writeDraft(items), [items]);
-  useEffect(() => () => stopReading.current?.abort(), []);
+  useEffect(() => {
+    if (route.id === 'bought')
+      changeDraft((waiting) => [...waiting, ...boughtItems(inventory, lastPlace(), waiting)]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- gathers the basket once, on arrival
+  }, [route.id]);
 
   const parsed = (value: string) =>
     parseItems(value).map((item) => incomingItem(inventory, item, lastPlace()));
   const change = (id: string, patch: Partial<IncomingItem>) =>
-    setItems((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+    changeDraft((all) => all.map((item) => (item.id === id ? { ...item, ...patch } : item)));
 
   async function save() {
     const all = [...items, ...parsed(text)];
     const problem = all.map(incomingProblem).find(Boolean);
     if (problem) {
-      setItems(all);
+      changeDraft(() => all);
       setText('');
       setError(problem);
       return;
@@ -103,44 +75,10 @@ export function AddPage({ inventory, route }: { inventory: InventoryState; route
     );
     setSaving(false);
     if (!saved) return;
-    try {
-      localStorage.setItem(PLACE_KEY, all.at(-1)!.location);
-    } catch {
-      /* The usual guess is used next time. */
-    }
-    writeDraft([]);
-    setItems([]);
+    rememberPlace(all.at(-1)!.location);
+    changeDraft(() => []);
     setText('');
     back('kitchen');
-  }
-
-  async function fromPhoto(file: File) {
-    const address = readAiAddress();
-    if (!address) {
-      setError('Connect your AI in Settings to read food from a photo.');
-      return;
-    }
-    setReading(true);
-    setError('');
-    stopReading.current = new AbortController();
-    try {
-      const { text: request, found } = await readGroceries(
-        address,
-        await readPhoto(file),
-        stopReading.current.signal,
-      );
-      setSent(request);
-      setItems((current) => [
-        ...current,
-        ...found.map((item) => incomingItem(inventory, item, lastPlace())),
-      ]);
-      if (!found.length) setError('No food was found in that photo.');
-    } catch (cause) {
-      if (!stopReading.current.signal.aborted)
-        setError(cause instanceof Error ? cause.message : 'That photo couldn’t be read.');
-    } finally {
-      setReading(false);
-    }
   }
 
   if (route.id === 'scan')
@@ -149,7 +87,7 @@ export function AddPage({ inventory, route }: { inventory: InventoryState; route
         inventory={inventory}
         items={items}
         place={lastPlace()}
-        onChange={setItems}
+        onChange={changeDraft}
         onDone={() => {
           if (!scanFirst.current || !items.length) return back('kitchen');
           scanFirst.current = false;
@@ -179,7 +117,7 @@ export function AddPage({ inventory, route }: { inventory: InventoryState; route
         onSubmit={(event) => {
           event.preventDefault();
           if (!text.trim()) return;
-          setItems([...items, ...parsed(text)]);
+          changeDraft((all) => [...all, ...parsed(text)]);
           setText('');
           setError('');
         }}
@@ -187,7 +125,7 @@ export function AddPage({ inventory, route }: { inventory: InventoryState; route
         <input
           className="field"
           aria-label="What did you get?"
-          placeholder="2 lb chicken, eggs, milk"
+          placeholder="2 lb chicken, eggs"
           list="foods"
           autoFocus={!items.length}
           autoComplete="off"
@@ -202,10 +140,11 @@ export function AddPage({ inventory, route }: { inventory: InventoryState; route
       </form>
       <div className="buttons">
         <button className="button" onClick={() => go('add', 'scan')}>
-          <ScanLine size={20} aria-hidden="true" /> Scan barcodes
+          <ScanLine size={18} aria-hidden="true" /> Scan barcodes
         </button>
-        <button className="button" disabled={reading} onClick={() => picker.current?.click()}>
-          <Camera size={20} aria-hidden="true" /> {reading ? 'Reading photo…' : 'Photo or receipt'}
+        <button className="button" disabled={photo.busy} onClick={() => picker.current?.click()}>
+          <Camera size={18} aria-hidden="true" />{' '}
+          {photo.busy ? 'Reading photo…' : 'Photo or receipt'}
         </button>
         <input
           ref={picker}
@@ -216,7 +155,7 @@ export function AddPage({ inventory, route }: { inventory: InventoryState; route
           onChange={(event) => {
             const file = event.target.files?.[0];
             event.target.value = '';
-            if (file) void fromPhoto(file);
+            if (file) void putAwayFromPhoto(readPhoto(file));
           }}
         />
       </div>
@@ -235,7 +174,7 @@ export function AddPage({ inventory, route }: { inventory: InventoryState; route
             <button
               className="icon-button"
               aria-label={`Remove ${item.name || 'this food'}`}
-              onClick={() => setItems(items.filter((other) => other.id !== item.id))}
+              onClick={() => changeDraft((all) => all.filter((other) => other.id !== item.id))}
             >
               <X size={20} />
             </button>
@@ -258,7 +197,7 @@ export function AddPage({ inventory, route }: { inventory: InventoryState; route
               onChange={(event) => change(item.id, { unit: event.target.value })}
             />
           </div>
-          <div className="segments" role="group" aria-label="Goes in">
+          <Segments label="Goes in">
             {STORAGE_LOCATIONS.map((location) => (
               <button
                 key={location}
@@ -269,7 +208,7 @@ export function AddPage({ inventory, route }: { inventory: InventoryState; route
                 {LOCATION_LABELS[location]}
               </button>
             ))}
-          </div>
+          </Segments>
           <label className="line">
             <span>Use by (optional)</span>
             <input
@@ -281,21 +220,27 @@ export function AddPage({ inventory, route }: { inventory: InventoryState; route
           </label>
         </section>
       ))}
-      {sent && (
+      {photo.busy && (
+        <p className="working">
+          <Mark busy />
+          <span role="status">Reading your photo</span>
+        </p>
+      )}
+      {photo.sent && (
         <details>
           <summary>See what was sent</summary>
-          <pre tabIndex={0}>{sent}</pre>
+          <pre tabIndex={0}>{photo.sent}</pre>
         </details>
       )}
-      {error && (
+      {(error || photo.error) && (
         <p className="error" role="alert">
-          {error}
+          {error || photo.error}
         </p>
       )}
       <div className="dock">
         <button
           className="button primary wide"
-          disabled={!count || saving || reading}
+          disabled={!count || saving || photo.busy}
           onClick={() => void save()}
         >
           {count > 1 ? `Put away ${count} foods` : 'Put away'}

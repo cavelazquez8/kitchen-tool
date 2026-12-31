@@ -1,8 +1,8 @@
 import { buildShoppingList } from '../recipes/matching';
 import type { Recipe } from '../recipes/types';
-import { foodKey, groupFoods, canConvert, levelOf } from './foods';
+import { foodKey, groupFoods, canConvert, incomingItem, levelOf, type IncomingItem } from './foods';
 import { convertQuantity } from './inventory';
-import type { InventoryState, ShoppingItem } from './types';
+import type { InventoryState, ShoppingItem, StorageLocation } from './types';
 
 /** Rows worked out from recipes. Anything else on the list was put there by hand. */
 const FROM_RECIPE = 'for:';
@@ -78,6 +78,21 @@ export function stopShoppingFor(state: InventoryState, recipeId: string): Invent
     ...state,
     shopFor: (state.shopFor ?? []).filter((item) => item.recipe.id !== recipeId),
   });
+}
+
+/** Ticked rows on their way into the kitchen, leaving out any in `waiting` already. */
+export function boughtItems(
+  state: InventoryState,
+  fallback: StorageLocation,
+  waiting: readonly IncomingItem[] = [],
+): IncomingItem[] {
+  const taken = new Set(waiting.flatMap((item) => item.shoppingIds ?? []));
+  return (state.shoppingList ?? [])
+    .filter((row) => row.checked && !row.addedBatchId && !taken.has(row.id))
+    .map((row) => ({
+      ...incomingItem(state, { ...row, unit: row.unit || 'each' }, fallback),
+      shoppingIds: [row.id],
+    }));
 }
 
 /** Foods low or with nothing left that are not on the list yet, most recently bought first. */

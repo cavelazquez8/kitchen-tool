@@ -73,6 +73,7 @@ export function IngredientList({
               </span>
             )}
           </span>
+          <span className="leader" aria-hidden="true" />
           <span className={`row-value ${status === 'missing' || status === 'short' ? 'warn' : ''}`}>
             {required !== null && shortAmount(required, ingredient.unit)}
             <small>

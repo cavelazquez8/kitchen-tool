@@ -29,7 +29,7 @@ export function ScanPage({
   inventory: InventoryState;
   items: readonly IncomingItem[];
   place: StorageLocation;
-  onChange: (update: (items: IncomingItem[]) => IncomingItem[]) => void;
+  onChange: (update: (items: readonly IncomingItem[]) => IncomingItem[]) => void;
   onDone: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);

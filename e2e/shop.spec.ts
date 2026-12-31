@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { expectNoSidewaysScroll, kitchen, omelette, open, saved, tab } from './helpers';
+import { expectNoSidewaysScroll, kitchen, omelette, open, pane, saved, tab } from './helpers';
 
 test('goes from list, to basket, to kitchen', async ({ page }) => {
   await open(page, kitchen([['Tofu', 0, 'package', 'fridge']]), '#/shop');
@@ -7,23 +7,32 @@ test('goes from list, to basket, to kitchen', async ({ page }) => {
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   await page.getByLabel('Add to your list').fill('1 onion');
   await page.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(page.getByRole('checkbox')).toHaveCount(2);
+  await expect(pane(page).getByRole('checkbox')).toHaveCount(2);
   await expect(page.locator('.row', { hasText: 'Onions' })).toContainText('3');
   await page.getByRole('button', { name: '+ Tofu' }).click();
   await expect(page.getByRole('heading', { name: 'Ran out' })).toHaveCount(0);
 
-  await page.getByRole('checkbox', { name: /^Onions/ }).click();
-  await page.getByRole('checkbox', { name: 'Tofu' }).click();
+  await pane(page)
+    .getByRole('checkbox', { name: /^Onions/ })
+    .click();
+  await pane(page).getByRole('checkbox', { name: 'Tofu' }).click();
   await page.getByRole('button', { name: 'Put away 2' }).click();
+  await expect(pane(page).getByRole('checkbox')).toHaveCount(1);
+  expect((await saved(page)).batches).toHaveLength(3);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(pane(page).getByRole('checkbox')).toHaveCount(3);
+  expect((await saved(page)).batches).toHaveLength(1);
+  // Or with a look at each amount first.
+  await page.getByRole('button', { name: 'Check amounts' }).click();
   await expect(page.getByRole('region', { name: 'Tofu' })).toBeVisible();
   await page.getByRole('button', { name: 'Put away 2 foods' }).click();
   await expect(page.getByRole('heading', { name: 'Shop' })).toBeVisible();
-  await expect(page.getByRole('checkbox')).toHaveCount(1);
+  await expect(pane(page).getByRole('checkbox')).toHaveCount(1);
   const state = await saved(page);
   expect(state.batches).toHaveLength(3);
   await page.getByRole('button', { name: 'Remove Milk' }).click();
   await page.getByRole('button', { name: 'Undo' }).click();
-  await expect(page.getByRole('checkbox', { name: 'Milk' })).toBeVisible();
+  await expect(pane(page).getByRole('checkbox', { name: 'Milk' })).toBeVisible();
   await expectNoSidewaysScroll(page);
 });
 
@@ -37,6 +46,25 @@ test('shops for a recipe, counting what is already here', async ({ page }) => {
   await expect(page.getByText('Your list is empty.', { exact: false })).toBeVisible();
 });
 
+test('keeps what was typed while the last item was being saved', async ({ page }) => {
+  await open(page, kitchen([]), '#/shop');
+  const field = page.getByLabel('Add to your list');
+  // Hold the save, as a slow phone would, and keep typing.
+  await page.evaluate(() => {
+    const { locks } = navigator;
+    const request = locks.request.bind(locks) as (name: string, work: () => unknown) => unknown;
+    locks.request = (async (name: string, work: () => unknown) => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return request(name, work);
+    }) as typeof locks.request;
+  });
+  await field.fill('milk');
+  await field.press('Enter');
+  await field.fill('eggs');
+  await expect(pane(page).getByRole('checkbox', { name: 'Milk' })).toBeVisible();
+  await expect(field).toHaveValue('eggs');
+});
+
 test('clears rows an earlier version had already put away', async ({ page }) => {
   const old = { id: 'x', name: 'Rice', quantity: 1, unit: 'lb', checked: true };
   await open(
@@ -48,7 +76,7 @@ test('clears rows an earlier version had already put away', async ({ page }) => 
   );
   await expect(page.getByRole('button', { name: /^Put away/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Clear what’s already put away' }).click();
-  await expect(page.getByRole('checkbox')).toHaveCount(0);
+  await expect(pane(page).getByRole('checkbox')).toHaveCount(0);
   expect((await saved(page)).batches).toHaveLength(1);
 });
 

@@ -117,6 +117,20 @@ describe('backward-compatible kitchen backups', () => {
       state.recipes[0].source,
     );
   });
+  it('keeps when things were said, what code carried out, and what was taken back', async () => {
+    const state = completeState();
+    const at = '2026-12-30T18:00:00.000Z';
+    state.chatHistory = [
+      { id: 'said', role: 'user', text: 'got milk', at, direct: true },
+      { id: 'done', role: 'assistant', text: '+ Milk', at, direct: true, undone: true },
+    ];
+    const backup = buildInventoryBackup(state);
+    const storage = new MemoryStorage();
+    await createLocalRepository(storage).replace(backup.inventory);
+    expect(createLocalRepository(storage).getSnapshot().state.chatHistory).toEqual(
+      state.chatHistory,
+    );
+  });
   it('continues accepting original empty and food-only documents without new fields', () => {
     expect(isInventoryState({ products: [], batches: [], tools: [] })).toBe(true);
     const old = completeState();
@@ -163,6 +177,8 @@ describe('backward-compatible kitchen backups', () => {
       { shoppingList: [{ ...state.shoppingList![0], status: 'ready' }] },
       { chatHistory: [{ id: 'message', role: 'system', text: 'Untrusted instruction' }] },
       { chatHistory: [{ id: 'message', role: 'assistant', text: '' }] },
+      { chatHistory: [{ id: 'message', role: 'user', text: 'got milk', direct: 'yes' }] },
+      { chatHistory: [{ id: 'message', role: 'assistant', text: '+ Milk', undone: 1 }] },
       { products: [{ ...state.products[0], ingredientName: '' }] },
     ])
       expect(isInventoryState({ ...state, ...patch })).toBe(false);

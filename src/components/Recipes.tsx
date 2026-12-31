@@ -4,14 +4,15 @@ import { startCooking } from '../ai/conversation';
 import { back, go, path, replace } from '../app/router';
 import { act } from '../app/store';
 import { shopForRecipe } from '../domain/shopping';
+import { todayDate } from '../domain/inventory';
 import type { InventoryState } from '../domain/types';
 import { findRecipe, keptRecipe } from '../recipes/find';
 import { loadLocalRecipes, searchLocalRecipes, uniqueRecipes } from '../recipes/localLibrary';
-import { matchRecipe, rankRecipes, type RecipeMatch } from '../recipes/matching';
+import { matchRecipe, rankGently, type RecipeMatch } from '../recipes/matching';
 import { recipeFromEdit, recipeToText } from '../recipes/text';
 import type { Recipe } from '../recipes/types';
 import { checkRecipe } from '../ai/recipe';
-import { PageHeader, Row } from './parts';
+import { Heading, PageHeader, Row } from './parts';
 import { IngredientList, RecipeStatus } from './RecipeParts';
 
 const SHOWN = 20;
@@ -22,18 +23,46 @@ function RecipeRow({ match }: { match: RecipeMatch }) {
     <Row
       href={path('recipe', recipe.id)}
       title={recipe.title}
-      note={[
-        missingCount
-          ? `${missingCount} to buy`
-          : uncertainCount
-            ? 'Check amounts'
-            : 'You have everything',
-        recipe.totalMinutes ? `${recipe.totalMinutes} min` : '',
-      ]
-        .filter(Boolean)
-        .join(' · ')}
+      note={recipe.totalMinutes ? `${recipe.totalMinutes} min` : undefined}
+      value={missingCount ? `${missingCount} to buy` : uncertainCount ? 'Check amounts' : 'Ready'}
     />
   );
+}
+
+/** The last ranking, so coming back to Recipes is instant while nothing has changed. */
+let lastRanking: { by: readonly unknown[]; ranked: RecipeMatch[] } | null = null;
+
+/** The cookbook, closest to what is here first. The old order stays up while a new one is made. */
+function useRanked(
+  cookbook: Recipe[] | null,
+  own: Recipe[],
+  { products, batches }: InventoryState,
+): RecipeMatch[] | null {
+  const [ranked, setRanked] = useState(lastRanking?.ranked ?? null);
+  useEffect(() => {
+    if (!cookbook) return;
+    const mine = new Set(own.map((recipe) => recipe.id));
+    const by = [cookbook, products, batches, todayDate(), [...mine].join()];
+    if (lastRanking?.by.every((value, index) => value === by[index])) {
+      setRanked(lastRanking.ranked);
+      return;
+    }
+    let left = false;
+    void rankGently(
+      cookbook.filter((recipe) => !mine.has(recipe.id)),
+      { products, batches, tools: [] },
+      { prioritizeExpiration: true },
+      () => left,
+    ).then((next) => {
+      if (!next || left) return;
+      lastRanking = { by, ranked: next };
+      setRanked(next);
+    });
+    return () => {
+      left = true;
+    };
+  }, [cookbook, own, products, batches]);
+  return ranked;
 }
 
 export function RecipesPage({ inventory }: { inventory: InventoryState }) {
@@ -59,16 +88,9 @@ export function RecipesPage({ inventory }: { inventory: InventoryState }) {
       uniqueRecipes([...(inventory.recipes ?? []), ...(inventory.assistantSession?.recipes ?? [])]),
     [inventory.recipes, inventory.assistantSession?.recipes],
   );
-  const { products, batches } = inventory;
-  const ranked = useMemo(() => {
-    const mine = new Set(own.map((recipe) => recipe.id));
-    return rankRecipes(
-      (cookbook ?? []).filter((recipe) => !mine.has(recipe.id)),
-      { products, batches, tools: [] },
-      { prioritizeExpiration: true },
-    );
-  }, [cookbook, own, products, batches]);
+  const ranked = useRanked(cookbook, own, inventory);
   const found = useMemo(() => {
+    if (!ranked || !wanted.trim()) return ranked ?? [];
     const ids = new Set(
       searchLocalRecipes(
         ranked.map((match) => match.recipe),
@@ -80,7 +102,7 @@ export function RecipesPage({ inventory }: { inventory: InventoryState }) {
   const mine = searchLocalRecipes(own, wanted);
   return (
     <>
-      <PageHeader title="Recipes" parent={['cook']}>
+      <PageHeader title="Recipes">
         <button className="button" onClick={() => go('recipe', 'new', 'edit')}>
           Add recipe
         </button>
@@ -98,7 +120,7 @@ export function RecipesPage({ inventory }: { inventory: InventoryState }) {
       />
       {mine.length > 0 && (
         <section>
-          <h2>Yours</h2>
+          <Heading count={mine.length}>Yours</Heading>
           <div className="group">
             {mine.map((recipe) => (
               <RecipeRow key={recipe.id} match={matchRecipe(recipe, inventory)} />
@@ -107,7 +129,7 @@ export function RecipesPage({ inventory }: { inventory: InventoryState }) {
         </section>
       )}
       <section>
-        <h2>Cookbook</h2>
+        <Heading count={ranked ? found.length : undefined}>Cookbook</Heading>
         {error ? (
           <p className="error" role="alert">
             {error}{' '}
@@ -115,7 +137,7 @@ export function RecipesPage({ inventory }: { inventory: InventoryState }) {
               Try again
             </button>
           </p>
-        ) : !cookbook ? (
+        ) : !ranked ? (
           <p className="hint" role="status">
             Opening the cookbook…
           </p>
@@ -220,7 +242,7 @@ export function RecipePage({ inventory, id }: { inventory: InventoryState; id: s
           disabled={!!inventory.cooking}
           onClick={() =>
             void act((state) => startCooking(state, { recipe, servings })).then(
-              (started) => started && go('cook'),
+              (started) => started && go('chat'),
             )
           }
         >

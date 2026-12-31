@@ -6,14 +6,14 @@ test('connects, checks and disconnects the AI', async ({ page }) => {
   await answerWith(page, []);
   await open(page, kitchen([]), '#/settings', false);
   await page.getByLabel('Address').fill('my-computer.my-network.ts.net');
-  await page.getByRole('button', { name: 'Connect' }).click();
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(page.getByText('Connected. Using test-model.')).toBeVisible();
   await expect(page.getByLabel('Address')).toHaveValue(AI);
   await page.reload();
   await expect(page.getByRole('button', { name: 'Check connection' })).toBeVisible();
   await page.getByRole('button', { name: 'Disconnect' }).click();
   await page.goto('/#/cook');
-  await expect(page.getByRole('heading', { name: 'Connect your AI' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect your AI' })).toBeVisible();
 });
 
 test('backs up everything and restores it only after asking', async ({ page }) => {

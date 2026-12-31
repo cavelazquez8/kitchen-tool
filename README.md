@@ -1,26 +1,43 @@
 # Mise
 
-Know what food you have, cook with it, and shop for the rest. Mise writes recipes with an AI
-that runs on your own computer. Built for Microsoft Edge on a folding phone; it also works on
-a laptop.
+One line runs the kitchen. Tell Mise "got milk and eggs" or "out of butter" and it keeps
+track; ask what's for dinner and it writes a recipe with an AI that runs on your own computer.
+Built for Microsoft Edge on a folding phone; it also works on a laptop.
 
 [Open Mise](https://cavelazquez8.github.io/kitchen-tool/). The website is public. Your
 kitchen is not: it stays in your browser.
 
 ## What it does
 
-- **Kitchen**: your food, with what to use soon at the top. Add several foods in one line
-  ("2 lb chicken, eggs, milk"), scan barcodes, or photograph groceries or a receipt. Each
-  purchase keeps its own amount and date. Everything can be undone.
-- **Cook**: ask for a recipe and Mise checks it against your kitchen before you see it. Cook
-  it one step at a time, with timers, and ask questions or send photos as you go. Mention what
-  you change. **Done cooking** works out what you used, updates your kitchen, and shows you
-  the changes. If your AI is off, enter what you used yourself.
-- **Recipes** (in Cook): your own, plus a built-in Wikibooks cookbook sorted by what you can
-  make now.
+- **Chat** is home. It opens with what needs you, if anything. Say what happened and see what
+  will change before you send it. Everyday words work without the AI:
+
+  | Say                                 | What happens                           |
+  | ----------------------------------- | -------------------------------------- |
+  | `got 2 lb chicken and a dozen eggs` | Puts them away                         |
+  | `used 3 eggs`, `out of butter`      | Takes them off, and offers to buy more |
+  | `need milk`                         | Goes on your shopping list             |
+  | `do I have rice?`                   | Answers from your kitchen              |
+  | `timer 10 min`, `next`, `done`      | Runs the recipe with full hands        |
+  | `undo`                              | Takes back the last change             |
+
+  Type `/` for everything else: scan, photograph a receipt, write a recipe.
+
+- **Cooking**: ask for a recipe and Mise checks it against your kitchen before you see it. Cook
+  it one large step at a time, with timers, and ask questions or send photos as you go.
+  **Done cooking** works out what you used, updates your kitchen, and shows you the changes.
+  If your AI is off, enter what you used yourself.
+- **Kitchen**: your food, with what to use soon at the top. Swipe left when something is used
+  up, or right to put it on your list. Each purchase keeps its own amount and date.
 - **Shop**: a list you type, or built from recipes with what you have already subtracted.
-  Tick things off, then put them all away in one step.
+  Tick things off, then put them all away with one tap.
+- **Recipes**: your own, plus a built-in Wikibooks cookbook sorted by what you can make now.
 - **Settings**: your AI, kitchen tools, backups, and a plain-text copy of your inventory.
+
+On a folding phone, closed is one view and open is two: the chat on one side of the fold, your
+kitchen on the other. While you cook, the step fills that side. Half open on the counter, the
+step stands up facing you and the chat lies flat. That last one needs a browser that reports
+the fold; without it you get the normal layout.
 
 The AI needs [a short setup](docs/local-ai-setup.md). Photos, recipe writing, and updates from
 what you said need it; everything else works without it. There are no hidden instructions:

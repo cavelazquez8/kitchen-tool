@@ -108,3 +108,17 @@ export async function expectNoSidewaysScroll(page: Page) {
 
 export const tab = (page: Page, name: string) =>
   page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name });
+
+/** The kitchen side. On an open phone it is next to the chat. */
+export const pane = (page: Page) => page.getByRole('main');
+export const chat = (page: Page) => page.getByRole('region', { name: 'Chat' });
+export const isWide = (page: Page) => page.viewportSize()!.width >= 640;
+
+export async function say(page: Page, text: string) {
+  await page.getByLabel('Message').fill(text);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+}
+export async function choose(page: Page, action: string) {
+  await page.getByRole('button', { name: 'Actions' }).click();
+  await page.getByRole('group', { name: 'Actions' }).getByRole('button', { name: action }).click();
+}

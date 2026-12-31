@@ -107,6 +107,11 @@ export function stopAnswer(): void {
   stopper?.abort();
 }
 
+/** A failure is only worth showing until something else has worked. */
+export function clearChatError(): void {
+  if (activity.error) publish({ error: '' });
+}
+
 export function forgetLastRequest(): void {
   if (activity.busy) return;
   photos.clear();
@@ -261,6 +266,7 @@ export async function sayDirectly(
       ? append(asked, turn('assistant', { text: said, direct: true }))
       : carry(asked, said, list ? text.trim() : undefined);
   });
+  clearChatError();
 }
 
 export async function takeBack(messageId: string, kitchen: Kitchen): Promise<void> {
@@ -362,6 +368,7 @@ export async function finishSession(
   kitchen: Kitchen,
 ): Promise<'updated' | 'unclear' | 'failed'> {
   if (activity.busy) return 'failed';
+  clearChatError();
   try {
     if (!kitchen.read().cooking) {
       if (!sessionMessages(kitchen.read()).length) return 'unclear';

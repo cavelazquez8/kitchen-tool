@@ -1,7 +1,7 @@
 {
   "name": "Mise",
   "short_name": "Mise",
-  "description": "Know what you have, and cook with it.",
+  "description": "A chat that keeps your kitchen.",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",

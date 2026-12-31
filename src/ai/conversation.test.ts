@@ -271,9 +271,13 @@ describe('saying what happened', () => {
   it('puts the words back when the AI fails, with nothing changed', async () => {
     reply(new Error('off'));
     expect(await tellNews(address, 'We ate most of the eggs', kitchen)).toBe(false);
+    expect(getChatActivity().error).not.toBe('');
     expect(kitchen.read().assistantSession!.draft).toBe('We ate most of the eggs');
     expect(kitchen.read().chatHistory).toEqual([]);
     expect(eggs()).toBe(6);
+    // Said in words code understands, it works, and the failure is no longer worth showing.
+    await say('used 2 eggs');
+    expect(getChatActivity().error).toBe('');
   });
 
   it('starts a new visit with a clean page, still able to count the last one', async () => {

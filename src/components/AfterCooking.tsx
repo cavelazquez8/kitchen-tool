@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
+import { clearChatError } from '../ai/conversation';
 import { sessionRecipe } from '../ai/finish';
 import { UNITS } from '../ai/recipe';
 import { back, go, path, replace } from '../app/router';
@@ -14,9 +15,7 @@ import {
   shortAmount,
 } from '../domain/foods';
 import {
-  answerOpened,
   closeSession,
-  openedLevel,
   finishCooking,
   recipeUses,
   reopenSession,
@@ -27,6 +26,7 @@ import { isContainer } from '../domain/stock';
 import type { InventoryState, StockChange } from '../domain/types';
 import { uniqueRecipes } from '../recipes/localLibrary';
 import { PageHeader, Row } from './parts';
+import { HowMuchLeft } from './Receipt';
 
 function used(change: StockChange): string {
   if (change.amount === null || (change.staple && !change.amount)) return 'Used up';
@@ -40,7 +40,7 @@ export function UpdatedPage({ inventory }: { inventory: InventoryState }) {
   if (!receipt)
     return (
       <>
-        <PageHeader title="Kitchen updates" parent={['cook']} />
+        <PageHeader title="Kitchen updates" parent={['chat']} />
         <p className="hint">What you use will show here after you cook.</p>
       </>
     );
@@ -55,7 +55,7 @@ export function UpdatedPage({ inventory }: { inventory: InventoryState }) {
     cooked && !inventory.recipes?.some((item) => item.id === cooked.id) ? cooked : undefined;
   return (
     <>
-      <PageHeader title={receipt.undone ? 'Update undone' : 'Kitchen updated'} parent={['cook']} />
+      <PageHeader title={receipt.undone ? 'Update undone' : 'Kitchen updated'} parent={['chat']} />
       <p className="lead">{receipt.title}</p>
       {receipt.changes.length > 0 && (
         <div className={`group ${receipt.undone ? 'undone' : ''}`}>
@@ -65,19 +65,7 @@ export function UpdatedPage({ inventory }: { inventory: InventoryState }) {
               return (
                 <div className="ask" key={change.batchId} role="group" aria-label={change.name}>
                   <strong>{change.name}</strong>
-                  {!receipt.undone && (
-                    <div className="segments">
-                      {(['some', 'low', 'out'] as const).map((level) => (
-                        <button
-                          key={level}
-                          aria-pressed={openedLevel(inventory, change) === level}
-                          onClick={() => void act((state) => answerOpened(state, change, level))}
-                        >
-                          {{ some: 'Some left', low: 'Low', out: 'Out' }[level]}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  {!receipt.undone && <HowMuchLeft change={change} inventory={inventory} />}
                 </div>
               );
             return (
@@ -190,7 +178,7 @@ export function UsedPage({ inventory }: { inventory: InventoryState }) {
   if (!session)
     return (
       <>
-        <PageHeader title="What did you use?" parent={['cook']} />
+        <PageHeader title="What did you use?" parent={['chat']} />
         <p className="hint">Nothing is being cooked right now.</p>
       </>
     );
@@ -221,12 +209,13 @@ export function UsedPage({ inventory }: { inventory: InventoryState }) {
     }
     if (await act((state) => finishCooking(state, session!.id, uses, recipe?.title))) {
       clearTimers();
+      clearChatError();
       replace('updated');
     }
   }
   return (
     <>
-      <PageHeader title="What did you use?" parent={['cook']} />
+      <PageHeader title="What did you use?" parent={['chat']} />
       <p className="lead">
         {recipe
           ? `These are the amounts in ${recipe.title}. Change what was different.`
@@ -311,7 +300,11 @@ export function UsedPage({ inventory }: { inventory: InventoryState }) {
           onClick={() =>
             void act(closeSession, 'Your kitchen hasn’t changed.', (state) =>
               state.cooking ? state : { ...state, cooking: session },
-            ).then((saved) => saved && back('cook'))
+            ).then((saved) => {
+              if (!saved) return;
+              clearChatError();
+              back('chat');
+            })
           }
         >
           Nothing changed

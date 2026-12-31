@@ -5,6 +5,8 @@ export interface Timer {
   id: string;
   label: string;
   endsAt: number;
+  /** How long it was set for, to show how much of it is left. */
+  length?: number;
   rang?: boolean;
 }
 
@@ -87,7 +89,12 @@ export function useTimers() {
 export function startTimer(label: string, minutes: number): void {
   publish([
     ...timers,
-    { id: crypto.randomUUID(), label, endsAt: Date.now() + Math.round(minutes * 60_000) },
+    {
+      id: crypto.randomUUID(),
+      label,
+      endsAt: Date.now() + Math.round(minutes * 60_000),
+      length: Math.round(minutes * 60_000),
+    },
   ]);
 }
 
@@ -97,6 +104,16 @@ export function removeTimer(id: string): void {
 
 export function clearTimers(): void {
   publish([]);
+}
+
+export function clock(timer: Timer, now: number): string {
+  if (timer.rang) return 'Done';
+  const left = Math.max(0, Math.ceil((timer.endsAt - now) / 1000));
+  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+}
+
+export function minutesText(minutes: number): string {
+  return minutes < 1 ? `${Math.round(minutes * 60)} sec` : `${minutes} min`;
 }
 
 /** Minutes named in a step. A range uses its shorter end, when to start checking. */

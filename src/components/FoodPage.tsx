@@ -23,7 +23,7 @@ import {
   type InventoryState,
   type StapleStatus,
 } from '../domain/types';
-import { PageHeader } from './parts';
+import { PageHeader, Segments } from './parts';
 import { UNITS } from '../ai/recipe';
 
 function change(batch: Batch, patch: Partial<Omit<Batch, 'id' | 'productId'>>, done?: string) {
@@ -123,7 +123,7 @@ function PurchaseCard({ purchase, showName }: { purchase: Purchase; showName: bo
         </p>
       )}
       {levels && (
-        <div className="segments" role="group" aria-label="How much is left">
+        <Segments label="How much is left">
           {(['full', 'some', 'low', 'out'] as const).map((level) => (
             <button
               key={level}
@@ -139,9 +139,9 @@ function PurchaseCard({ purchase, showName }: { purchase: Purchase; showName: bo
               {{ full: 'Full', some: 'Some', low: 'Low', out: 'Out' }[level]}
             </button>
           ))}
-        </div>
+        </Segments>
       )}
-      <div className="segments" role="group" aria-label="Kept in">
+      <Segments label="Kept in">
         {STORAGE_LOCATIONS.map((location) => (
           <button
             key={location}
@@ -151,7 +151,7 @@ function PurchaseCard({ purchase, showName }: { purchase: Purchase; showName: bo
             {LOCATION_LABELS[location]}
           </button>
         ))}
-      </div>
+      </Segments>
       <label className="line">
         <span>Use by</span>
         <input
@@ -304,7 +304,7 @@ export function FoodPage({ inventory, id }: { inventory: InventoryState; id: str
       {!(isBasic(food.key) && !staple) && (
         <section>
           <h2>Always keep some</h2>
-          <div className="segments" role="group" aria-label="Always keep some">
+          <Segments label="Always keep some">
             {LEVELS.filter(([value]) => staple || value === null || value === 'stocked').map(
               ([value, label]) => (
                 <button key={label} aria-pressed={level === value} onClick={() => setLevel(value)}>
@@ -312,7 +312,7 @@ export function FoodPage({ inventory, id }: { inventory: InventoryState; id: str
                 </button>
               ),
             )}
-          </div>
+          </Segments>
           <p className="hint">
             For things like salt and oil. Cooking doesn’t subtract from them: you say when they’re
             low.

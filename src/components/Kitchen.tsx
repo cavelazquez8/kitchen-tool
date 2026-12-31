@@ -1,12 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Plus, ScanLine } from 'lucide-react';
-import { waitingFoods } from '../app/draft';
+import { useDraft } from '../app/draft';
+import { useGlide } from '../app/motion';
 import { go, path } from '../app/router';
 import { act } from '../app/store';
 import {
   amountText,
-  boughtText,
-  doubtfulFoods,
   groupFoods,
   isGone,
   isSoon,
@@ -19,7 +18,7 @@ import {
   type UseBy,
   soonText,
 } from '../domain/foods';
-import { todayDate } from '../domain/inventory';
+import { addToList } from '../domain/shopping';
 import {
   LOCATION_LABELS,
   STORAGE_LOCATIONS,
@@ -27,7 +26,7 @@ import {
   type StorageLocation,
 } from '../domain/types';
 import { canonicalIngredientName } from '../recipes/identity';
-import { PageHeader, Row } from './parts';
+import { Heading, PageHeader, Row, Segments, Swipe } from './parts';
 
 interface Entry {
   food: Food;
@@ -53,71 +52,44 @@ function FoodRow({ entry, place }: { entry: Entry; place?: string }) {
   const soon = isSoon(date);
   const note = [...(date && soon ? [soonText(date)] : []), ...(place ? [place] : [])].join(' · ');
   return (
-    <Row
-      href={path('food', food.key)}
-      title={food.name}
-      note={note}
-      noteTone={soon ? 'warn' : undefined}
-      value={amountText(purchases)}
-    />
-  );
-}
-
-/** Put off until the app is opened again. */
-let later = false;
-
-/** A few at a time: only the person in the kitchen knows what is really still there. */
-function StillHere({ inventory }: { inventory: InventoryState }) {
-  const [hidden, setHidden] = useState(later);
-  const asked = hidden ? [] : doubtfulFoods(inventory).slice(0, 3);
-  if (!asked.length) return null;
-  const answer = (food: Food, here: boolean) =>
-    void act(
-      (state) =>
-        setPurchases(state, food.purchases, (batch, product) =>
-          here ? { checkedOn: todayDate() } : levelPatch('out', batch, product),
-        ),
-      here ? `${food.name} is still here.` : `${food.name} is gone.`,
-      (state) => restorePurchases(state, food.purchases),
-    );
-  return (
-    <section>
-      <div className="heading">
-        <h2>Still have these?</h2>
-        <button
-          className="button quiet"
-          onClick={() => {
-            later = true;
-            setHidden(true);
-          }}
-        >
-          Later
-        </button>
-      </div>
-      <div className="group">
-        {asked.map((food) => (
-          <div className="ask" key={food.key} role="group" aria-label={food.name}>
-            <span className="row-main">
-              <span className="row-title">{food.name}</span>
-              <span className="row-note">{boughtText(food.purchases[0].batch.purchasedOn)}</span>
-            </span>
-            <button className="button" onClick={() => answer(food, true)}>
-              Yes
-            </button>
-            <button className="button" onClick={() => answer(food, false)}>
-              Gone
-            </button>
-          </div>
-        ))}
-      </div>
-    </section>
+    <Swipe
+      id={food.key + purchases[0].batch.location}
+      left={{
+        label: 'Used up',
+        act: () =>
+          void act(
+            (state) =>
+              setPurchases(state, purchases, (batch, product) => levelPatch('out', batch, product)),
+            `${food.name} used up.`,
+            (state) => restorePurchases(state, purchases),
+          ),
+      }}
+      right={{
+        label: 'Add to list',
+        act: () =>
+          void act(
+            (state) => addToList(state, [{ name: food.name, quantity: null, unit: 'each' }]),
+            `${food.name} is on your list.`,
+          ),
+      }}
+    >
+      <Row
+        href={path('food', food.key)}
+        title={food.name}
+        note={note}
+        noteTone={soon ? 'warn' : undefined}
+        value={amountText(purchases)}
+      />
+    </Swipe>
   );
 }
 
 export function KitchenPage({ inventory }: { inventory: InventoryState }) {
   const [search, setSearch] = useState('');
   const [place, setPlace] = useState<StorageLocation | 'all'>('all');
-  const [waiting] = useState(waitingFoods);
+  const waiting = useDraft().length;
+  const page = useRef<HTMLDivElement>(null);
+  useGlide(page, inventory);
   const foods = groupFoods(inventory);
   const shown = foods.filter((food) => matches(food, search));
   const places = STORAGE_LOCATIONS.filter((location) => place === 'all' || place === location);
@@ -137,13 +109,13 @@ export function KitchenPage({ inventory }: { inventory: InventoryState }) {
   const nothingShown = here.every(({ entries }) => !entries.length) && !gone.length;
 
   return (
-    <>
+    <div className="page" ref={page}>
       <PageHeader title="Kitchen">
         <button className="button" onClick={() => go('add', 'scan')}>
-          <ScanLine size={20} aria-hidden="true" /> Scan
+          <ScanLine size={18} aria-hidden="true" /> Scan
         </button>
         <button className="button primary" onClick={() => go('add')}>
-          <Plus size={20} aria-hidden="true" /> Add
+          <Plus size={18} aria-hidden="true" /> Add
         </button>
       </PageHeader>
       {waiting > 0 && (
@@ -156,9 +128,10 @@ export function KitchenPage({ inventory }: { inventory: InventoryState }) {
       )}
       {!foods.length ? (
         <div className="empty">
-          <h2>What do you have?</h2>
+          <h2>Nothing here yet</h2>
           <p>
-            Add a few foods and Mise can suggest dinner, keep count, and write your shopping list.
+            Tell the chat what you got, or add it here. Mise keeps count, suggests dinner, and
+            writes your shopping list.
           </p>
           <button className="button primary" onClick={() => go('add')}>
             Add food
@@ -174,16 +147,16 @@ export function KitchenPage({ inventory }: { inventory: InventoryState }) {
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
-          <div className="segments" role="group" aria-label="Where">
+          <Segments label="Where">
             {(['all', ...STORAGE_LOCATIONS] as const).map((value) => (
               <button key={value} aria-pressed={place === value} onClick={() => setPlace(value)}>
                 {value === 'all' ? 'All' : LOCATION_LABELS[value]}
               </button>
             ))}
-          </div>
+          </Segments>
           {soon.length > 0 && (
             <section>
-              <h2>Use soon</h2>
+              <Heading count={soon.length}>Use soon</Heading>
               <div className="group">
                 {soon.map((entry) => (
                   <FoodRow
@@ -195,13 +168,12 @@ export function KitchenPage({ inventory }: { inventory: InventoryState }) {
               </div>
             </section>
           )}
-          {!search.trim() && place === 'all' && <StillHere inventory={inventory} />}
           {here.map(({ location, entries }) => {
             const rest = entries.filter((entry) => !isSoon(entry.date));
             return (
               rest.length > 0 && (
                 <section key={location}>
-                  <h2>{LOCATION_LABELS[location]}</h2>
+                  <Heading count={rest.length}>{LOCATION_LABELS[location]}</Heading>
                   <div className="group">
                     {rest.map((entry) => (
                       <FoodRow key={entry.food.key} entry={entry} />
@@ -231,8 +203,11 @@ export function KitchenPage({ inventory }: { inventory: InventoryState }) {
               </div>
             </details>
           )}
+          <p className="hint touch-only">
+            Swipe a food left when it’s used up, or right to put it on your list.
+          </p>
         </>
       )}
-    </>
+    </div>
   );
 }
