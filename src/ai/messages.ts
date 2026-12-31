@@ -1,4 +1,5 @@
 import { plainUnit } from '../domain/foods';
+import { isAssumed } from '../domain/stock';
 import { formatQuantity, groupInventory, todayDate } from '../domain/inventory';
 import {
   LOCATION_LABELS,
@@ -20,7 +21,7 @@ export function kitchenText(inventory: InventoryState, today = todayDate()): str
   for (const { product, location, batches } of groupInventory(inventory)) {
     for (const batch of batches) {
       if (batch.stapleStatus === 'empty') continue;
-      const stocked = product.isStaple && (batch.stapleStatus ?? 'stocked') === 'stocked';
+      const stocked = isAssumed(batch, product);
       if (batch.quantity === 0 && !stocked) continue;
       const notes = [
         batch.quantity
@@ -29,7 +30,11 @@ export function kitchenText(inventory: InventoryState, today = todayDate()): str
             ? 'in stock'
             : 'amount unknown',
         LOCATION_LABELS[location].toLowerCase(),
-        ...(batch.stapleStatus === 'low' ? ['running low'] : []),
+        ...(batch.stapleStatus === 'low' || batch.level === 'low'
+          ? ['running low']
+          : batch.level
+            ? ['opened']
+            : []),
         ...(batch.expiresOn
           ? [`${batch.expiresOn < today ? 'past its date' : 'use by'} ${batch.expiresOn}`]
           : []),

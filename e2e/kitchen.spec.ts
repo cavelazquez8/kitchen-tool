@@ -142,3 +142,46 @@ test('scans without a camera, then checks the foods before saving', async ({ pag
   expect(products.map((product) => product.barcode)).toEqual(['4006381333931', '5901234123457']);
   expect(batches[0]).toMatchObject({ quantity: 1000, unit: 'g' });
 });
+
+test('asks about old food a few at a time, and says when a date is a guess', async ({ page }) => {
+  const state = kitchen([
+    ['Spinach', 1, 'bag', 'fridge'],
+    ['Yogurt', 1, 'tub', 'fridge'],
+    ['Mushrooms', 1, 'package', 'fridge'],
+    ['Celery', 1, 'package', 'fridge'],
+    ['Broccoli', 1, 'each', 'fridge'],
+    ['Soy sauce', 1, 'bottle', 'pantry'],
+  ]);
+  state.batches.slice(0, 4).forEach((batch) => (batch.purchasedOn = day(-60)));
+  state.batches[4].purchasedOn = day(-7);
+  await open(page, state);
+  const section = page.locator('section', { hasText: 'Still have these?' });
+  await expect(section.getByRole('group')).toHaveCount(3);
+  await section
+    .getByRole('group', { name: 'Spinach' })
+    .getByRole('button', { name: 'Gone' })
+    .click();
+  await expect.poll(async () => (await saved(page)).batches[0].quantity).toBe(0);
+  await expect(section.getByRole('group', { name: 'Spinach' })).toHaveCount(0);
+  await expect(section.getByRole('group')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(async () => (await saved(page)).batches[0].quantity).toBe(1);
+  await section
+    .getByRole('group', { name: 'Spinach' })
+    .getByRole('button', { name: 'Yes' })
+    .click();
+  await expect.poll(async () => (await saved(page)).batches[0].checkedOn).toBe(day(0));
+  await expectNoSidewaysScroll(page);
+  await section.getByRole('button', { name: 'Later' }).click();
+  await expect(section).toHaveCount(0);
+
+  await page.getByRole('link', { name: /Broccoli.*Probably use soon/ }).click();
+  await expect(page.getByText('That’s a guess from the kind of food')).toBeVisible();
+  await page.goBack();
+  await page.getByRole('link', { name: /Soy sauce.*Stocked/ }).click();
+  await page.getByRole('button', { name: 'Low', exact: true }).click();
+  await expect(page.getByText('Running low')).toBeVisible();
+  await expect.poll(async () => (await saved(page)).batches[5].level).toBe('low');
+  await page.reload();
+  await expect(page.getByText('Running low')).toBeVisible();
+});

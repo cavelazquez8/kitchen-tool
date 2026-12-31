@@ -1,16 +1,18 @@
 import {
   canConvert,
-  findFood,
   groupFoods,
   isGone,
+  isSoon,
+  soonestDate,
   isStockedStaple,
   plainUnit,
   sentenceCase,
 } from '../domain/foods';
 import type { Food } from '../domain/foods';
 import { convertQuantity, formatQuantity, todayDate } from '../domain/inventory';
+import { doubt, useBy } from '../domain/stock';
 import type { InventoryState } from '../domain/types';
-import { canonicalIngredientName, KNOWN } from '../recipes/identity';
+import { canonicalIngredientName, canStandIn, KNOWN } from '../recipes/identity';
 import { matchRecipe } from '../recipes/matching';
 import { parseIngredientLine } from '../recipes/parse';
 import { isRecipe, type Recipe, type RecipeIngredient } from '../recipes/types';
@@ -68,11 +70,12 @@ export function foodLine(food: Food, name = food.name): string {
             : formatQuantity(
                 Math.round(batch.quantity * 100) / 100,
                 plainUnit(food.name, batch.unit),
-              ),
+              ) + (batch.level ? { some: ', opened', low: ', nearly gone' }[batch.level] : ''),
         )
         .join(' + ');
-  const date = food.purchases.flatMap(({ batch }) => batch.expiresOn ?? []).sort()[0];
-  return `${name}: ${amounts}${date ? `, use by ${date}` : ''}`;
+  const use = soonestDate(food.purchases);
+  const soon = !use ? '' : !use.guess ? `, use by ${use.date}` : isSoon(use) ? ', use soon' : '';
+  return `${name}: ${amounts}${soon}`;
 }
 
 const EXTRA_FOODS = ['oil', 'cheese', 'cream', 'broth', 'stock', 'scallion', 'chive', 'lemongrass'];
@@ -114,7 +117,8 @@ export function strayFoods(recipe: Recipe, allowed: readonly string[]): string[]
     const pattern = new RegExp(`\\b${escape(term).replace(/y$/, '(?:y|ies)')}(?:e?s)?\\b`, 'g');
     if (!pattern.test(text)) continue;
     text = text.replace(pattern, ' _ ');
-    if (term !== 'water' && !names.some((name) => covers(name, term))) found.push(term);
+    if (term !== 'water' && !names.some((name) => covers(name, term) || canStandIn(term, name)))
+      found.push(term);
   }
   return found;
 }
@@ -159,7 +163,7 @@ export function checkRecipe(
         (item) =>
           item.status === 'check' &&
           // “Salt, to taste” needs no comparing when there is salt.
-          (item.required !== null || !findFood(inventory, item.ingredient.name)),
+          (item.required !== null || item.food === undefined),
       )
       .map((item) => item.ingredient.name),
   };
@@ -191,7 +195,15 @@ function mergeRepeats(ingredients: RecipeIngredient[]): RecipeIngredient[] {
 }
 
 export function recipeRequest(wish: string, inventory: InventoryState) {
-  const foods = usableFoods(inventory);
+  const all = usableFoods(inventory);
+  // Months-old yogurt nobody has confirmed is probably not there, and shouldn't be dinner.
+  const sure = all.filter((food) =>
+    food.purchases.some(
+      ({ batch, product }) =>
+        batch.expiresOn || !useBy(batch, product) || doubt(batch, product) < 2,
+    ),
+  );
+  const foods = sure.length ? sure : all;
   if (!foods.length)
     throw new LocalAiError('Add some food to your kitchen first, so there’s something to cook.');
   const tools = inventory.tools.map((tool) => tool.name).join(', ');

@@ -14,7 +14,11 @@ cover-sized, unfolded, and desktop viewports without claiming native posture sup
 - Kitchen groups Fridge, Freezer, and Pantry, with food to use soon first. Purchases of the same food share a row; products are never merged.
 - Purchases retain separate quantities, purchase dates, and entered expiration dates.
 - Unknown quantity is `null`, distinct from zero. Dates are date-only strings.
-- Staples remain stocked until manually marked low/empty. No automatic shopping.
+- Staples, and seasonings, oils and condiments (`src/domain/stock.ts`), count as stocked until marked low or out. No automatic shopping.
+- A package, jar or bottle is Full, Some, Low or Out (`level`, missing means full). Whole ones are counted. Using part of one opens it, never invents a fraction, and the receipt asks how much is left.
+- "Use soon" may be a guess from the kind of food, place and purchase date. Always say it is a guess, never store it as a date, never call food safe because of it, and let an entered date win.
+- "Still have these?" asks about old undated food, three at a time, with Undo and Later. Yes is saved as `checkedOn`.
+- A stand-in ("yellow onion" from onions) must be on the list in `src/recipes/identity.ts`, and the recipe shows which food is used. Barcode sizes under 150 g or mL are usually one serving, so they count as a package.
 - Typing, scanning, photos, and bought shopping rows all lead to one list on the Add page, saved with one button. Unfinished lists survive leaving the page. Never ask what a food "is": match it when clear, otherwise keep its own name, which can be changed later on the food's page.
 - The only AI is the user's own computer, reached through `gate/mise_gate.py`. No cloud AI, API keys, or hosted backend. The gate admits one Tailscale account and one site; keep it that narrow, and never log message content.
 - The Cook conversation is the cooking session. Done cooking asks the AI only what was used; code matches foods, converts, and limits the change, saved as one receipt with Undo. With nothing said, a started recipe's amounts are used without the AI. Unclear, or a recipe never started, means nothing changes and the person is asked. Never count the same words twice: `countedThrough` marks the last message dealt with, and a chat without it is never counted.

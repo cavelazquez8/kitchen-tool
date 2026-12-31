@@ -7,6 +7,7 @@ import {
 } from '../nutrition/types';
 import { isBodyScanCollection, type BodyScan } from '../profile/types';
 export type StorageLocation = 'fridge' | 'freezer' | 'pantry';
+export type BatchLevel = 'some' | 'low';
 export type StapleStatus = 'stocked' | 'low' | 'empty';
 
 export interface Product {
@@ -29,6 +30,10 @@ export interface Batch {
   purchasedOn: string;
   expiresOn: string | null;
   stapleStatus?: StapleStatus;
+  /** Opened or nearly gone, for what is never measured. Missing means full. */
+  level?: BatchLevel;
+  /** The last day someone confirmed it was still here. */
+  checkedOn?: string;
 }
 
 export interface Tool {
@@ -81,6 +86,8 @@ export interface StockChange {
   about?: boolean;
   /** A staple that was marked empty, with what it was before. */
   staple?: StapleStatus;
+  /** Opened rather than measured, with what it was before. */
+  opened?: BatchLevel | 'full';
 }
 /** Kept until the next session, so the update can be read and undone after a reload. */
 export interface CookingReceipt {
@@ -275,6 +282,8 @@ export function isCookingReceipt(value: unknown): value is CookingReceipt {
         typeof change.unit === 'string' &&
         isKnownOrNull(change.amount) &&
         isKnownOrNull(change.left) &&
+        (change.opened === undefined ||
+          ['full', 'some', 'low'].includes(change.opened as string)) &&
         (change.about === undefined || typeof change.about === 'boolean') &&
         (change.staple === undefined ||
           ['stocked', 'low', 'empty'].includes(change.staple as string)),
@@ -339,7 +348,9 @@ export function isInventoryState(value: unknown): value is InventoryState {
       !(
         batch.stapleStatus === undefined ||
         ['stocked', 'low', 'empty'].includes(batch.stapleStatus as string)
-      )
+      ) ||
+      !(batch.level === undefined || ['some', 'low'].includes(batch.level as string)) ||
+      !(batch.checkedOn === undefined || isDateOnly(batch.checkedOn))
     )
       return false;
     batchIds.add(batch.id);

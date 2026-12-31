@@ -5,18 +5,16 @@ import { back, go, replace } from '../app/router';
 import {
   amountText,
   automaticIngredientName,
+  boughtText,
   foodKey,
   groupFoods,
   isGone,
+  levelOf,
+  levelPatch,
   type Purchase,
 } from '../domain/foods';
-import {
-  daysBetween,
-  removeBatch,
-  todayDate,
-  updateBatch,
-  updateProduct,
-} from '../domain/inventory';
+import { removeBatch, updateBatch, updateProduct } from '../domain/inventory';
+import { isBasic, isContainer, useBy } from '../domain/stock';
 import { addToList } from '../domain/shopping';
 import {
   LOCATION_LABELS,
@@ -39,12 +37,10 @@ function change(batch: Batch, patch: Partial<Omit<Batch, 'id' | 'productId'>>, d
   );
 }
 
-function boughtText(date: string): string {
-  const days = daysBetween(date, todayDate());
-  if (days <= 0) return 'Bought today';
-  if (days === 1) return 'Bought yesterday';
-  if (days < 60) return `Bought ${days} days ago`;
-  return `Bought ${date}`;
+function shortDate(date: string): string {
+  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(
+    new Date(`${date}T12:00:00`),
+  );
 }
 
 /** Saves as soon as a field is left. A field that can't be saved keeps what was typed. */
@@ -71,6 +67,10 @@ function PurchaseCard({ purchase, showName }: { purchase: Purchase; showName: bo
     if (unit.trim() === batch.unit || !unit.trim() || (await change(batch, { unit: unit.trim() })))
       setUnit(null);
   }
+  const guess = useBy(batch, product);
+  const levels =
+    !product.isStaple &&
+    (isContainer(batch.unit) || isBasic(product.ingredientName ?? product.name));
   const step = (by: number) =>
     void change(batch, { quantity: Math.max(0, Math.round((batch.quantity! + by) * 1e6) / 1e6) });
 
@@ -122,6 +122,25 @@ function PurchaseCard({ purchase, showName }: { purchase: Purchase; showName: bo
           {error}
         </p>
       )}
+      {levels && (
+        <div className="segments" role="group" aria-label="How much is left">
+          {(['full', 'some', 'low', 'out'] as const).map((level) => (
+            <button
+              key={level}
+              aria-pressed={levelOf(purchase) === level}
+              onClick={() =>
+                void change(
+                  batch,
+                  levelPatch(level, batch, product),
+                  level === 'out' ? `${product.name} used up.` : undefined,
+                )
+              }
+            >
+              {{ full: 'Full', some: 'Some', low: 'Low', out: 'Out' }[level]}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="segments" role="group" aria-label="Kept in">
         {STORAGE_LOCATIONS.map((location) => (
           <button
@@ -142,8 +161,14 @@ function PurchaseCard({ purchase, showName }: { purchase: Purchase; showName: bo
           onChange={(event) => void change(batch, { expiresOn: event.target.value || null })}
         />
       </label>
+      {guess?.guess && !isGone(purchase) && (
+        <p className="hint">
+          Usually best by about {shortDate(guess.date)}. That’s a guess from the kind of food, so go
+          by the package and how it looks and smells.
+        </p>
+      )}
       <div className="buttons">
-        {!isGone(purchase) && (
+        {!levels && !isGone(purchase) && (
           <button
             className="button"
             onClick={() =>
@@ -269,27 +294,29 @@ export function FoodPage({ inventory, id }: { inventory: InventoryState; id: str
       {food.purchases.map((purchase) => (
         <PurchaseCard key={purchase.batch.id} purchase={purchase} showName={products.length > 1} />
       ))}
-      <section>
-        <h2>Always keep some</h2>
-        <div className="segments" role="group" aria-label="Always keep some">
-          {(
-            [
-              [null, 'Off'],
-              ['stocked', 'Plenty'],
-              ['low', 'Low'],
-              ['empty', 'Out'],
-            ] as const
-          ).map(([value, label]) => (
-            <button key={label} aria-pressed={level === value} onClick={() => setLevel(value)}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <p className="hint">
-          For things like salt and oil. Cooking doesn’t subtract from them: you say when they’re
-          low.
-        </p>
-      </section>
+      {!(isBasic(food.key) && !staple) && (
+        <section>
+          <h2>Always keep some</h2>
+          <div className="segments" role="group" aria-label="Always keep some">
+            {(
+              [
+                [null, 'Off'],
+                ['stocked', 'Plenty'],
+                ['low', 'Low'],
+                ['empty', 'Out'],
+              ] as const
+            ).map(([value, label]) => (
+              <button key={label} aria-pressed={level === value} onClick={() => setLevel(value)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="hint">
+            For things like salt and oil. Cooking doesn’t subtract from them: you say when they’re
+            low.
+          </p>
+        </section>
+      )}
       <details>
         <summary>Name and matching</summary>
         {products.map((product) => (

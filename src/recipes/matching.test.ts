@@ -208,9 +208,9 @@ describe('quantity-aware recipe matching', () => {
   });
 
   it.each([
-    ['Milk', 'Whole milk'],
+    ['Whole milk', 'Milk'],
     ['Fresh basil', 'Dried basil'],
-    ['Rice', 'Jasmine rice'],
+    ['Rice', 'Brown rice'],
   ])('shows %s versus %s as a possible match requiring ingredient review', (needed, stocked) => {
     const dish = recipe(100, 'g', needed);
     const state = inventory(stocked, [{ quantity: 1000, unit: 'g' }]);
@@ -235,6 +235,53 @@ describe('quantity-aware recipe matching', () => {
     expect(matchRecipe(dish, state, options).ingredients[0].status).toBe('missing');
   });
 
+  it.each([
+    ['Yellow onion', 'Onions'],
+    ['Milk', 'Whole milk'],
+    ['Dry rice', 'Jasmine rice'],
+    ['Oil or butter', 'Butter'],
+    ['Greek yogurt (optional topping)', 'Greek yogurt'],
+  ])('uses %s ← %s and says which food that is', (needed, stocked) => {
+    const state = inventory(stocked, [{ quantity: 500, unit: 'g' }]);
+    expect(matchRecipe(recipe(100, 'g', needed), state, options).ingredients[0]).toMatchObject({
+      status: 'available',
+      food: canonicalIngredientName(stocked),
+    });
+  });
+  it.each([
+    ['Milk', 'Dry milk'],
+    ['Milk', 'Condensed milk'],
+    ['Tomatoes', 'Tomatoes (canned)'],
+    ['Oyster', 'Oyster sauce'],
+    ['Cheese', 'Cream cheese'],
+    ['Corn tortillas', 'Flour tortillas'],
+    ['Gochujang', 'Hot pepper'],
+  ])('never uses %s ← %s', (needed, stocked) => {
+    const state = inventory(stocked, [{ quantity: 500, unit: 'g' }]);
+    expect(matchRecipe(recipe(100, 'g', needed), state, options).ingredients[0].status).toBe(
+      'missing',
+    );
+  });
+  it('never counts one onion for two lines', () => {
+    const both = recipe(1, 'each', 'Yellow onion');
+    both.ingredients.push({ name: 'Red onion', quantity: 1, unit: 'each' });
+    const statuses = (quantity: number) =>
+      matchRecipe(both, inventory('Onion', [{ quantity, unit: 'each' }]), options).ingredients.map(
+        ({ status }) => status,
+      );
+    expect(statuses(1)).toEqual(['available', 'short']);
+    expect(statuses(2)).toEqual(['available', 'available']);
+  });
+  it('takes a little from a package for granted, but not a lot, and never water', () => {
+    const state = inventory('Peanut butter', [{ quantity: 1, unit: 'jar' }]);
+    const status = (quantity: number, unit: string, name = 'Peanut butter') =>
+      matchRecipe(recipe(quantity, unit, name), state, options).ingredients[0].status;
+    expect(status(2, 'tbsp')).toBe('available');
+    expect(status(3, 'cup')).toBe('check');
+    state.batches[0].level = 'low';
+    expect(status(2, 'tbsp')).toBe('check');
+    expect(status(2, 'cup', 'Warm water')).toBe('available');
+  });
   it('keeps exact shortfalls precise and unrelated or explicitly separate products missing', () => {
     const state = inventory('Whole milk', [{ quantity: 1000, unit: 'g' }]);
     state.products.push({ id: 'generic', name: 'Milk', isStaple: false });

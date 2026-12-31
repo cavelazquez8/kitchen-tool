@@ -1,9 +1,18 @@
-import { canonicalIngredientName } from '../recipes/identity';
-import { matchRecipe } from '../recipes/matching';
+import { cookedRatio, matchRecipe } from '../recipes/matching';
 import type { Recipe } from '../recipes/types';
 import { approximate } from './approximate';
-import { canConvert, findFood, isGone, isStockedStaple, type Purchase } from './foods';
+import {
+  canConvert,
+  findFood,
+  isGone,
+  isStockedStaple,
+  levelOf,
+  levelPatch,
+  type Level,
+  type Purchase,
+} from './foods';
 import { convertQuantity, todayDate } from './inventory';
+import { isContainer } from './stock';
 import type { Batch, CookingReceipt, InventoryState, StockChange } from './types';
 
 /** What was used of one food, in the words of whoever cooked. */
@@ -32,17 +41,31 @@ function wantedAmount(
   use: FoodUse,
   key: string,
   known: readonly Purchase[],
-): { amount: number; unit: string; about?: boolean } | null {
+): { amount: number; unit: string; about?: boolean; only?: string } | null {
   const { amount, unit, share } = use;
-  if (amount !== null && known.some(({ batch }) => canConvert(unit, batch.unit)))
+  if (
+    amount !== null &&
+    !isContainer(unit) &&
+    known.some(({ batch }) => canConvert(unit, batch.unit))
+  )
     return { amount, unit };
   if (amount !== null)
     for (const { batch } of known) {
       const about = approximate(key, amount, unit, batch.unit);
       if (about !== null) return { amount: about, unit: batch.unit, about: true };
     }
-  // Shares only make sense of one total, and "all of it" has its own flag.
   const first = known[0].batch;
+  // Two cans from three packages are counted. Part of one can't be, so that one is opened.
+  if (isContainer(first.unit))
+    return amount !== null && isContainer(unit) && Number.isInteger(amount)
+      ? {
+          amount,
+          unit: first.unit,
+          // “2 cans” came out of the cans, not out of the bag of the same food beside them.
+          ...(canConvert(unit, first.unit) ? {} : { only: known[0].product.id }),
+        }
+      : null;
+  // Shares only make sense of one total, and "all of it" has its own flag.
   if (!share || share >= 0.95 || !known.every(({ batch }) => canConvert(batch.unit, first.unit)))
     return null;
   const total = known.reduce(
@@ -94,24 +117,32 @@ export function applyUsage(
     if (use.amount !== null && use.amount <= 0) continue;
     const known = purchases.filter(({ batch }) => batch.quantity !== null);
     const wanted = known.length ? wantedAmount(use, food.key, known) : null;
-    if (!known.length) {
-      notes.push(`${food.name}: the amount you had wasn’t recorded, so it still shows as some.`);
-      continue;
-    }
     if (!wanted) {
-      notes.push(`${food.name}: couldn’t tell how much was used. Check what’s left.`);
+      // Used, but not in a way that can be measured. It is open now, and the receipt asks.
+      const { batch, product } = purchases[0];
+      next = setBatch(next, batch.id, { level: batch.level ?? 'some', checkedOn: todayDate() });
+      changes.push({
+        batchId: batch.id,
+        name: product.name,
+        amount: 0,
+        unit: batch.unit,
+        left: batch.quantity,
+        opened: batch.level ?? 'full',
+        ...(product.isStaple ? { staple: batch.stapleStatus ?? 'stocked' } : {}),
+      });
       continue;
     }
     let remaining = wanted.amount;
     for (const { batch, product } of known) {
       if (remaining <= 1e-6) break;
       if (!canConvert(wanted.unit, batch.unit)) continue;
+      if (wanted.only && wanted.only !== product.id) continue;
       const taken = round(
         Math.min(batch.quantity!, convertQuantity(remaining, wanted.unit, batch.unit)),
       );
       if (taken <= 0) continue;
       const left = round(batch.quantity! - taken);
-      next = setBatch(next, batch.id, { quantity: left });
+      next = setBatch(next, batch.id, { quantity: left, checkedOn: todayDate() });
       changes.push({
         batchId: batch.id,
         name: product.name,
@@ -122,7 +153,7 @@ export function applyUsage(
       });
       remaining -= convertQuantity(taken, batch.unit, wanted.unit);
     }
-    if (remaining > 1e-3 * wanted.amount)
+    if (!wanted.only && remaining > 1e-3 * wanted.amount)
       notes.push(`${food.name}: you used more than was recorded, so it’s now at zero.`);
   }
   return { state: next, changes, notes };
@@ -179,7 +210,13 @@ export function undoCooking(state: InventoryState, sessionId: string): Inventory
     const batch = next.batches.find((item) => item.id === change.batchId);
     if (!batch) continue;
     const patch: Partial<Batch> = {};
-    if (change.amount === null) {
+    if (change.opened) {
+      // Marked as gone or low on the receipt since: it goes back to how it was.
+      patch.level = change.opened === 'full' ? undefined : change.opened;
+      if (batch.quantity === 0 || batch.quantity === (change.left ?? 0) - 1)
+        patch.quantity = change.left;
+      if (change.staple) patch.stapleStatus = change.staple;
+    } else if (change.amount === null) {
       if (batch.quantity === 0) patch.quantity = null;
     } else if (batch.quantity !== null && canConvert(change.unit, batch.unit)) {
       patch.quantity = round(
@@ -199,10 +236,37 @@ export function recipeUses(
   servings?: number,
 ): FoodUse[] {
   return matchRecipe(recipe, inventory, servings === undefined ? {} : { servings })
-    .ingredients.filter(({ ingredient }) => findFood(inventory, ingredient.name))
-    .map(({ ingredient, required }) => ({
-      food: canonicalIngredientName(ingredient.name),
-      amount: required,
+    .ingredients.filter(({ food }) => food !== undefined)
+    .map(({ ingredient, required, food }) => ({
+      food: food!,
+      amount: required === null ? null : required / cookedRatio(ingredient.name, food!),
       unit: ingredient.unit,
     }));
+}
+
+/** The receipt's answer about something opened. “Out” means the open one, not its spares. */
+export function answerOpened(
+  state: InventoryState,
+  change: StockChange,
+  level: Exclude<Level, 'full'>,
+): InventoryState {
+  const batch = state.batches.find((item) => item.id === change.batchId);
+  const product = state.products.find((item) => item.id === batch?.productId);
+  if (!batch || !product) return state;
+  const spares = isContainer(batch.unit) && (change.left ?? 0) > 1;
+  return setBatch(
+    state,
+    batch.id,
+    level === 'out' && spares
+      ? { quantity: change.left! - 1, level: undefined }
+      : { ...levelPatch(level, batch, product), quantity: level === 'out' ? 0 : change.left },
+  );
+}
+
+export function openedLevel(state: InventoryState, change: StockChange): Level | null {
+  const batch = state.batches.find((item) => item.id === change.batchId);
+  const product = state.products.find((item) => item.id === batch?.productId);
+  if (!batch || !product) return null;
+  if (batch.quantity !== null && change.left !== null && batch.quantity < change.left) return 'out';
+  return levelOf({ batch, product });
 }

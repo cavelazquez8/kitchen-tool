@@ -136,6 +136,8 @@ function normalizeBatch(batch: Batch): Batch {
     purchasedOn: batch.purchasedOn,
     expiresOn: batch.expiresOn,
     ...(batch.stapleStatus === undefined ? {} : { stapleStatus: batch.stapleStatus }),
+    ...(batch.level === undefined ? {} : { level: batch.level }),
+    ...(batch.checkedOn === undefined ? {} : { checkedOn: batch.checkedOn }),
   };
 }
 
@@ -216,7 +218,26 @@ registerUnit(['fl oz', 'fluid ounce', 'fluid ounces'], 'volume', 29.5735295625);
 registerUnit(['qt', 'quart', 'quarts'], 'volume', 946.352946);
 registerUnit(['gal', 'gallon', 'gallons'], 'volume', 3785.411784);
 registerUnit(['package', 'packages'], 'package', 1);
-registerUnit(['item', 'items', 'piece', 'pieces', 'each', 'count', 'ct'], 'item', 1);
+// A head of cabbage or garlic is one of them.
+registerUnit(
+  [
+    'head',
+    'heads',
+    'bulb',
+    'bulbs',
+    'whole',
+    '',
+    'item',
+    'items',
+    'piece',
+    'pieces',
+    'each',
+    'count',
+    'ct',
+  ],
+  'item',
+  1,
+);
 registerUnit(['can', 'cans'], 'can', 1);
 registerUnit(['bottle', 'bottles'], 'bottle', 1);
 registerUnit(['carton', 'cartons'], 'carton', 1);

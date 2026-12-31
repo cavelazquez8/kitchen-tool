@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Recipe } from '../recipes/types';
-import { applyUsage, finishCooking, recipeUses, reopenSession, undoCooking } from './usage';
+import {
+  answerOpened,
+  applyUsage,
+  finishCooking,
+  openedLevel,
+  recipeUses,
+  reopenSession,
+  undoCooking,
+} from './usage';
 import { isInventoryState, type Batch, type InventoryState } from './types';
 
 const batch = (id: string, quantity: number | null, unit: string, more: Partial<Batch> = {}) => ({
@@ -45,7 +53,7 @@ describe('taking food out of the kitchen', () => {
     expect(left(result.state)).toEqual({ e: 0 });
     expect(result.notes[0]).toMatch(/more than was recorded/);
   });
-  it('compares cups with pounds by usual weight, and marks it', () => {
+  it('compares cups with pounds by usual weight, and opens what can’t be measured', () => {
     const state = kitchen({
       Rice: [batch('r', 5, 'lb')],
       Garlic: [batch('g', 2, 'each')],
@@ -61,10 +69,16 @@ describe('taking food out of the kitchen', () => {
     ]);
     const now = left(result.state);
     expect(now.r).toBeCloseTo(4.16, 1);
-    expect(now).toMatchObject({ g: 1.7, o: 400, s: 0.5 });
-    expect(result.changes.map((change) => change.about)).toEqual([true, true, undefined, true]);
+    expect(now).toMatchObject({ g: 1.7, o: 400, s: 1 });
+    expect(result.state.batches[3].level).toBe('some');
+    expect(result.changes.map((change) => change.about)).toEqual([
+      true,
+      true,
+      undefined,
+      undefined,
+    ]);
   });
-  it('changes nothing when the amount is unclear', () => {
+  it('never makes up a number when the amount is unclear', () => {
     const state = kitchen({ Salsa: [batch('r', 2, 'lb')], Kale: [batch('k', null, 'each')] });
     const result = applyUsage(state, [
       { food: 'salsa', amount: 1, unit: 'cup', share: 1 },
@@ -72,8 +86,61 @@ describe('taking food out of the kitchen', () => {
       { food: 'saffron', amount: 1, unit: 'pinch' },
     ]);
     expect(left(result.state)).toEqual({ r: 2, k: null });
-    expect(result.changes).toEqual([]);
-    expect(result.notes).toHaveLength(3);
+    expect(result.changes.map(({ amount, opened }) => [amount, opened])).toEqual([
+      [0, 'full'],
+      [0, 'full'],
+    ]);
+    expect(result.notes).toHaveLength(1);
+  });
+  it('counts whole packages, and opens one when only part was used', () => {
+    const state = kitchen({ Beans: [batch('c', 3, 'can')], Salsa: [batch('s', 2, 'jar')] });
+    const result = applyUsage(state, [
+      { food: 'beans', amount: 1, unit: 'can' },
+      { food: 'salsa', amount: 0.5, unit: 'jar' },
+    ]);
+    expect(left(result.state)).toEqual({ c: 2, s: 2 });
+    expect(result.state.batches.map(({ level }) => level)).toEqual([undefined, 'some']);
+  });
+  it('leaves seasonings and sauces alone until they are low', () => {
+    const state = kitchen({ 'Soy sauce': [batch('s', 1, 'bottle')] });
+    const use = [{ food: 'soy sauce', amount: 2, unit: 'tbsp' }];
+    expect(applyUsage(state, use)).toEqual({ state, changes: [], notes: [] });
+    state.batches[0].level = 'low';
+    expect(applyUsage(state, use).changes).toHaveLength(1);
+  });
+  it('takes the answer about an opened food, and undoes all of it', () => {
+    const state: InventoryState = {
+      ...kitchen({ Salsa: [batch('s', 2, 'jar')], Kimchi: [batch('k', 1, 'jar')] }),
+      cooking: { id: 'c', title: 'Tacos', startedOn: '2026-12-30' },
+    };
+    let next = finishCooking(state, 'c', [
+      { food: 'salsa', amount: 1, unit: 'cup' },
+      { food: 'kimchi', amount: 1, unit: 'cup' },
+    ]);
+    const [salsa, kimchi] = next.lastCook!.changes;
+    expect(openedLevel(next, salsa)).toBe('some');
+    next = answerOpened(answerOpened(next, salsa, 'out'), kimchi, 'out');
+    expect(left(next)).toEqual({ s: 1, k: 0 });
+    expect(openedLevel(next, salsa)).toBe('out');
+    expect(answerOpened(next, salsa, 'low').batches[0]).toMatchObject({
+      quantity: 2,
+      level: 'low',
+    });
+    const undone = undoCooking(next, 'c');
+    expect(left(undone)).toEqual({ s: 2, k: 1 });
+    expect(undone.batches.every(({ level }) => level === undefined)).toBe(true);
+  });
+  it('takes a third of cooked rice from the dry rice', () => {
+    const state = kitchen({ Rice: [batch('r', 6, 'cup')] });
+    const recipe = {
+      id: 'r',
+      title: 'Bowl',
+      servings: 2,
+      ingredients: [{ name: 'Cooked rice', quantity: 3, unit: 'cups' }],
+      steps: ['Serve.'],
+      source: { type: 'ai' as const, name: 'Your AI' },
+    };
+    expect(left(applyUsage(state, recipeUses(recipe, state)).state)).toEqual({ r: 5 });
   });
   it('leaves stocked staples alone until one is finished', () => {
     const state = kitchen({ Salt: [batch('s', null, 'each')] }, ['Salt']);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { guessLocation, incomingItem, shortAmount, type IncomingItem } from '../domain/foods';
+import { believableSize } from '../domain/stock';
 import type { InventoryState, StorageLocation } from '../domain/types';
 import { lookupProduct, normalizeBarcode } from '../scanner/lookup';
 import { ScanGate } from '../scanner/scanGate';
@@ -51,7 +52,7 @@ export function ScanPage({
       const { inventory, items, place, onChange } = latest.current;
       const again = items.find((item) => item.barcode === barcode);
       if (again) {
-        const one = again.packageQuantity?.quantity ?? 1;
+        const one = believableSize(again.packageQuantity)?.quantity ?? 1;
         const quantity = String((Number(again.quantity) || 0) + one);
         onChange((all) => all.map((item) => (item.id === again.id ? { ...item, quantity } : item)));
         setMessage(
@@ -65,7 +66,7 @@ export function ScanPage({
       );
       const result = known ? null : await lookupProduct(barcode);
       const found = result?.status === 'found' ? result.product : undefined;
-      const size = known?.packageQuantity ?? found?.packageQuantity;
+      const size = believableSize(known?.packageQuantity ?? found?.packageQuantity);
       const name = known?.name ?? found?.name ?? '';
       const identity = found?.ingredientIdentity;
       const item: IncomingItem = {

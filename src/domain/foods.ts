@@ -9,15 +9,18 @@ import {
   addProduct,
   compareNames,
   convertQuantity,
+  daysBetween,
   daysUntil,
   formatQuantity,
   todayDate,
   updateProduct,
 } from './inventory';
+import { doubt, isAssumed, isContainer, useBy } from './stock';
 import {
   STORAGE_LOCATIONS,
   isDateOnly,
   type Batch,
+  type BatchLevel,
   type InventoryState,
   type Product,
   type StorageLocation,
@@ -93,8 +96,9 @@ function useOrder(a: Batch, b: Batch, today = todayDate()): number {
   );
 }
 
+/** Counts as here without measuring: a staple, or a seasoning, oil or condiment. */
 export function isStockedStaple({ batch, product }: Purchase): boolean {
-  return product.isStaple && (batch.stapleStatus ?? 'stocked') === 'stocked';
+  return isAssumed(batch, product);
 }
 
 export function isGone({ batch, product }: Purchase): boolean {
@@ -107,7 +111,8 @@ export function amountText(purchases: readonly Purchase[]): string {
   const here = purchases.filter((purchase) => !isGone(purchase));
   if (!here.length) return 'None left';
   if (here.some(isStockedStaple)) return 'Stocked';
-  if (here.some(({ batch }) => batch.stapleStatus === 'low')) return 'Running low';
+  if (here.every(({ batch }) => batch.stapleStatus === 'low' || batch.level === 'low'))
+    return 'Running low';
   const totals: { quantity: number; unit: string }[] = [];
   let unknown = false;
   for (const { batch } of here) {
@@ -120,10 +125,12 @@ export function amountText(purchases: readonly Purchase[]): string {
     else totals.push({ quantity: batch.quantity, unit: batch.unit });
   }
   if (!totals.length) return 'Some';
-  return [
+  const text = [
     ...totals.map(({ quantity, unit }) => shortAmount(quantity, unit)),
     ...(unknown ? ['some'] : []),
   ].join(' + ');
+  if (!here.some(({ batch }) => batch.level)) return text;
+  return `${text}, ${here.every(({ batch }) => isContainer(batch.unit)) ? 'opened' : 'some used'}`;
 }
 
 /** “Garlic: 2” is two heads. Said plainly, so nobody takes it for two cloves. */
@@ -147,17 +154,95 @@ export function canConvert(from: string, to: string): boolean {
   }
 }
 
-export function soonestDate(purchases: readonly Purchase[]): string | null {
+export interface UseBy {
+  date: string;
+  /** Worked out from the kind of food, not read from a package. */
+  guess: boolean;
+}
+
+export function soonestDate(purchases: readonly Purchase[]): UseBy | null {
   return (
     purchases
       .filter((purchase) => !isGone(purchase))
-      .flatMap(({ batch }) => batch.expiresOn ?? [])
-      .sort()[0] ?? null
+      .flatMap(({ batch, product }) => useBy(batch, product) ?? [])
+      .sort((a, b) => a.date.localeCompare(b.date))[0] ?? null
   );
 }
 
-export function isSoon(date: string | null): boolean {
-  return date !== null && daysUntil(date) <= SOON_DAYS;
+/** A guess long past says nothing about today. By then the question is if it's still here. */
+export function isSoon(use: UseBy | null): boolean {
+  if (!use) return false;
+  const days = daysUntil(use.date);
+  return days <= SOON_DAYS && (!use.guess || days >= -SOON_DAYS);
+}
+
+export function soonText(use: UseBy): string {
+  return use.guess ? 'Probably use soon' : dateText(use.date);
+}
+
+/** Food worth asking about, most doubtful first. Its last sighting is long past. */
+export function doubtfulFoods(state: InventoryState, today = todayDate()): Food[] {
+  const worst = (food: Food) =>
+    Math.max(...food.purchases.map(({ batch, product }) => doubt(batch, product, today)));
+  return groupFoods(state)
+    .map((food) => ({
+      ...food,
+      purchases: food.purchases.filter(
+        (purchase) =>
+          !isGone(purchase) &&
+          !purchase.batch.expiresOn &&
+          doubt(purchase.batch, purchase.product, today) >= 1,
+      ),
+    }))
+    .filter((food) => food.purchases.length)
+    .map((food) => ({ food, worst: worst(food) }))
+    .sort((a, b) => b.worst - a.worst)
+    .map(({ food }) => food);
+}
+
+export function setPurchases(
+  state: InventoryState,
+  purchases: readonly Purchase[],
+  patch: (batch: Batch, product: Product) => Partial<Batch>,
+): InventoryState {
+  const chosen = new Map(purchases.map(({ batch, product }) => [batch.id, product]));
+  return {
+    ...state,
+    batches: state.batches.map((batch) => {
+      const product = chosen.get(batch.id);
+      return product ? { ...batch, ...patch(batch, product) } : batch;
+    }),
+  };
+}
+
+export type Level = 'full' | BatchLevel | 'out';
+
+/** What one tap on Full, Some, Low or Out changes. */
+export function levelPatch(level: Level, batch: Batch, product: Product): Partial<Batch> {
+  const staple = (stapleStatus: Batch['stapleStatus']) =>
+    product.isStaple ? { stapleStatus } : {};
+  if (level === 'out') return { quantity: 0, level: undefined, ...staple('empty') };
+  return {
+    level: level === 'full' ? undefined : level,
+    checkedOn: todayDate(),
+    ...(batch.quantity === 0 ? { quantity: 1 } : {}),
+    ...staple(level === 'low' ? 'low' : 'stocked'),
+  };
+}
+
+export function levelOf(purchase: Purchase): Level {
+  const { batch } = purchase;
+  if (isGone(purchase)) return 'out';
+  return batch.stapleStatus === 'low' ? 'low' : (batch.level ?? 'full');
+}
+
+/** Puts these purchases back as they were, leaving everything else alone. */
+export function restorePurchases(
+  state: InventoryState,
+  purchases: readonly Purchase[],
+): InventoryState {
+  const before = new Map(purchases.map(({ batch }) => [batch.id, batch]));
+  return { ...state, batches: state.batches.map((batch) => before.get(batch.id) ?? batch) };
 }
 
 export function dateText(date: string): string {
@@ -316,3 +401,15 @@ export function inLocation(food: Food, location: StorageLocation): Purchase[] {
 }
 
 export const LOCATIONS = STORAGE_LOCATIONS;
+
+export function boughtText(date: string): string {
+  const days = daysBetween(date, todayDate());
+  if (days <= 0) return 'Bought today';
+  if (days === 1) return 'Bought yesterday';
+  if (days < 60) return `Bought ${days} days ago`;
+  return `Bought ${new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(days > 300 ? { year: 'numeric' } : {}),
+  }).format(new Date(`${date}T12:00:00`))}`;
+}

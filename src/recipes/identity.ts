@@ -60,6 +60,9 @@ const ALIASES: Record<string, string> = {
   oatmilk: 'oat milk',
   soymilk: 'soy milk',
   sultana: 'golden raisin',
+  'white egg': 'egg',
+  'brown egg': 'egg',
+  'greek plain yogurt': 'plain greek yogurt',
 };
 
 // Only explicit noun forms: suffix stemming would confuse ingredients such as
@@ -142,7 +145,7 @@ const PLURALS: Record<string, string> = {
 };
 
 const PREPARATION =
-  '(?:(?:finely|roughly|thinly|freshly|coarsely)\\s+)?(?:chopped|diced|sliced|minced|grated|peeled|washed|trimmed|rinsed|drained|juiced|beaten|melted|softened|heated|divided|seeded)';
+  '(?:(?:finely|roughly|thinly|freshly|coarsely)\\s+)?(?:chopped|diced|sliced|minced|grated|peeled|washed|trimmed|rinsed|drained|juiced|beaten|melted|softened|heated|divided|seeded|crumbled)';
 // After a comma, a recipe line describes how to prepare the ingredient it already named
 // ("onion, diced small", "eggs, separated", "potatoes, peeled and cut into chunks").
 // This wider list applies only to that trailing clause. Words that can name a different
@@ -171,7 +174,8 @@ const PREPARATION_SUFFIX = new RegExp(
 const PREPARATION_PREFIX = new RegExp(`^${PREPARATION}\\s+`, 'i');
 // Size and marketing words describe a whole fruit, vegetable, or egg, never a different
 // product. They are removed only when what remains is one of those known foods.
-const SIZE_PREFIX = /^(?:(?:organic|fresh|extra large|extra small|jumbo|large|medium|small)\s+)+/;
+const SIZE_PREFIX =
+  /^(?:(?:organic|fresh|whole|extra large|extra small|jumbo|large|medium|small)\s+)+/;
 
 const PRODUCE = new Set([
   'apple',
@@ -247,16 +251,35 @@ function nounAliases(value: string): string {
 /** Exact ingredient identity, without guessing substitutions or preparation yields. */
 function workOutName(value: string): string {
   let name = plainName(value)
-    .replace(/(?:,?\s+to taste|,?\s+for (?:serving|garnish)|\s*\(optional\))$/, '')
-    .replace(PREPARATION_SUFFIX, '')
+    .replace(/^(.*\bvegetables) \(frozen ?\)$/, 'frozen $1')
+    // A note in brackets, unless it says what the food is: “tomatoes (canned)”.
     .replace(
-      /\s*\((?:finely |roughly |thinly )?(?:chopped|diced|sliced|minced|grated|peeled|washed|trimmed|rinsed)\)$/,
+      /\s*\((?![^)]*\b(?:canned|cooked|dried|frozen|ground|powder|smoked|or)\b)[^)]*\)?/g,
+      ' ',
+    )
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/,?\s+(?:for topping|optional|if desired)$/, '')
+    .replace(/^(?:optional:?|extra(?! (?:virgin|firm|large|lean|small)))\s+/, '')
+    .replace(/^(?:(?:boneless|skinless)(?:,| and| &)?\s+)+/, '')
+    .replace(/^(?:dry|uncooked)\s+(?=.*\b(?:rice|pasta|spaghetti|macaroni|noodles?|oats)$)/, '')
+    .replace(
+      /^shredded\s+(?=.*\b(?:cheese|cheddar|mozzarella|parmesan|cabbage|carrots?|lettuce)$)/,
       '',
     )
+    .replace(/^(?:roasted|toasted)\s+(?=sesame (?:seeds?|oil)$)/, '')
+    .replace(/^ground\s+(?=(?:cumin|cinnamon|nutmeg|turmeric|cardamom|white pepper)$)/, '')
+    .replace(/(?:,?\s+to taste|,?\s+for (?:serving|garnish))$/, '')
+    .replace(PREPARATION_SUFFIX, '')
     .replace(/^of\s+/, '')
+    .replace(/^(.*\brice)\s?, cooked$/, 'cooked $1')
+    .trim()
     .trim();
   // "Ground" and "crushed" are intentionally preserved: these can identify a
   // different cut/product (ground beef, crushed tomatoes), rather than a step.
+  // Only the exact word: “peppers” are vegetables.
+  if (/^(?:(?:freshly )?ground |kosher |cracked )?(?:black )?pepper$/.test(name))
+    return 'black pepper';
   name = ALIASES[name] ?? name.replace(PREPARATION_PREFIX, '');
   name = nounAliases(name);
   const withoutDescriptors = nounAliases(name.replace(SIZE_PREFIX, ''));
@@ -479,6 +502,56 @@ export const KNOWN: ReadonlySet<string> = new Set([
   'sparkling water',
 ]);
 
+/**
+ * What can stand in for what, from wanted to used. The recipe page says when it happens.
+ * Cuts of meat, plant milks and flours are left out: those change the dish.
+ */
+const STAND_INS: [wanted: RegExp, used: RegExp][] = [
+  [/^(?:light )?soy sauce$/, /^(?:(?:low|less|reduced) sodium )?soy sauce$/],
+  [/^(?:low|less|reduced) sodium soy sauce$/, /^soy sauce$/],
+  [/^(?:yellow |white |sweet |red )?onion$/, /^(?:yellow |white |sweet |red )?onion$/],
+  [
+    /^(?:long grain |short grain |medium grain )?(?:white |jasmine |basmati |sushi )?rice$/,
+    /^(?:long grain |short grain |medium grain )?(?:white |jasmine |basmati |sushi )?rice$/,
+  ],
+  [
+    /^(?:cooked|leftover) (?:japanese )?(?:short grain |long grain )?(?:white |jasmine )?rice$/,
+    /^(?:(?:cooked|leftover|instant) )?(?:short grain |long grain )?(?:white |jasmine )?rice$/,
+  ],
+  [/^(?:kosher |sea |table )?salt$/, /^(?:kosher |sea |table |iodized )?salt$/],
+  [
+    /^(?:cooking |neutral |vegetable |canola |avocado )?oil(?: spray)?$|^spray(?: oil)?$/,
+    /^(?:cooking |neutral |vegetable |canola |avocado |extra virgin olive |olive )oil$/,
+  ],
+  [/^olive oil$/, /^extra virgin olive oil$/],
+  [/^extra virgin olive oil$/, /^olive oil$/],
+  [
+    /^(?:plain )?(?:nonfat |low fat )?(?:greek )?yogurt$/,
+    /^(?:plain )?(?:nonfat |low fat )?greek (?:style )?yogurt$/,
+  ],
+  [/^bread$/, /^(?:white|whole wheat|sourdough|milk) bread$/],
+  [/^tortilla$/, /^(?:corn|flour) tortilla$/],
+  [/^(?:corn|flour) tortilla$/, /^tortilla$/],
+  [/^(?:cooked|rotisserie|cooked rotisserie) chicken$/, /^(?:rotisserie |whole |cooked )?chicken$/],
+  [/^(?:canned|dried) (?:pinto|black|white|kidney) bean$/, /^(?:pinto|black|white|kidney) bean$/],
+  [/^(?:frozen )?mixed vegetables?$/, /^frozen (?:mixed )?vegetables?$/],
+  [/^furikake$/, /\bfurikake\b/],
+  [/^luncheon meat$/, /^spam$/],
+  [/^salt (?:&|and) (?:black )?pepper$/, /^(?:kosher |sea |table )?salt$/],
+  [/^bean$/, /^(?:canned )?(?:pinto|black|white|kidney) bean$/],
+  [/^milk$/, /^(?:whole|skim|low fat) milk$/],
+  [/^cheese$/, /^(?!cream |cottage |vegan ).*cheese$/],
+  [/^butter$/, /^(?:salted|unsalted) butter$|^butter with .*$/],
+  [/^(?:purple |green |red )?cabbage$/, /^(?:purple |green |red )?cabbage$/],
+  [/^bell pepper$/, /^(?:red|green|yellow) bell pepper$/],
+  [/^potato$/, /^(?:gold|russet|red) potato$/],
+  [/^gochujang$/, /\bpaste hot pepper$|\bhot pepper paste$/],
+];
+
+export function canStandIn(wanted: string, used: string): boolean {
+  return STAND_INS.some(([from, to]) => from.test(wanted) && to.test(used));
+}
+
 function identityLabel(name: string): string {
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
@@ -516,7 +589,12 @@ function withoutBrand(name: string, brand?: string): string {
     if (cleaned.startsWith(`${brandName} `)) cleaned = cleaned.slice(brandName.length).trim();
   }
   return cleaned
-    .replace(/^(?:(?:organic|natural|premium)\s+)+/, '')
+    .replace(/\.$/, '')
+    .replace(
+      /^(?:(?:100%|organic|natural|super premium|premium|pure|raw|iodized|roma|all natural|cage free|free range)\s+)+/,
+      '',
+    )
+    .replace(/\s+(?:lean|firm|extra firm|fillets?)$/, '')
     .replace(/\s*\(?\d+(?:\.\d+)?\s*(?:g|kg|oz|lb|ml|l|fl oz)\)?$/, '')
     .trim();
 }

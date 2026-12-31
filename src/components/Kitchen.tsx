@@ -2,16 +2,24 @@ import { useState } from 'react';
 import { Plus, ScanLine } from 'lucide-react';
 import { waitingFoods } from '../app/draft';
 import { go, path } from '../app/router';
+import { act } from '../app/store';
 import {
   amountText,
-  dateText,
+  boughtText,
+  doubtfulFoods,
   groupFoods,
   isGone,
   isSoon,
+  levelPatch,
+  restorePurchases,
+  setPurchases,
   soonestDate,
   type Food,
   type Purchase,
+  type UseBy,
+  soonText,
 } from '../domain/foods';
+import { todayDate } from '../domain/inventory';
 import {
   LOCATION_LABELS,
   STORAGE_LOCATIONS,
@@ -24,7 +32,7 @@ import { PageHeader, Row } from './parts';
 interface Entry {
   food: Food;
   purchases: Purchase[];
-  date: string | null;
+  date: UseBy | null;
 }
 
 function matches(food: Food, search: string): boolean {
@@ -43,7 +51,7 @@ function matches(food: Food, search: string): boolean {
 function FoodRow({ entry, place }: { entry: Entry; place?: string }) {
   const { food, purchases, date } = entry;
   const soon = isSoon(date);
-  const note = [...(date && soon ? [dateText(date)] : []), ...(place ? [place] : [])].join(' · ');
+  const note = [...(date && soon ? [soonText(date)] : []), ...(place ? [place] : [])].join(' · ');
   return (
     <Row
       href={path('food', food.key)}
@@ -52,6 +60,57 @@ function FoodRow({ entry, place }: { entry: Entry; place?: string }) {
       noteTone={soon ? 'warn' : undefined}
       value={amountText(purchases)}
     />
+  );
+}
+
+/** Put off until the app is opened again. */
+let later = false;
+
+/** A few at a time: only the person in the kitchen knows what is really still there. */
+function StillHere({ inventory }: { inventory: InventoryState }) {
+  const [hidden, setHidden] = useState(later);
+  const asked = hidden ? [] : doubtfulFoods(inventory).slice(0, 3);
+  if (!asked.length) return null;
+  const answer = (food: Food, here: boolean) =>
+    void act(
+      (state) =>
+        setPurchases(state, food.purchases, (batch, product) =>
+          here ? { checkedOn: todayDate() } : levelPatch('out', batch, product),
+        ),
+      here ? `${food.name} is still here.` : `${food.name} is gone.`,
+      (state) => restorePurchases(state, food.purchases),
+    );
+  return (
+    <section>
+      <div className="heading">
+        <h2>Still have these?</h2>
+        <button
+          className="button quiet"
+          onClick={() => {
+            later = true;
+            setHidden(true);
+          }}
+        >
+          Later
+        </button>
+      </div>
+      <div className="group">
+        {asked.map((food) => (
+          <div className="ask" key={food.key} role="group" aria-label={food.name}>
+            <span className="row-main">
+              <span className="row-title">{food.name}</span>
+              <span className="row-note">{boughtText(food.purchases[0].batch.purchasedOn)}</span>
+            </span>
+            <button className="button" onClick={() => answer(food, true)}>
+              Yes
+            </button>
+            <button className="button" onClick={() => answer(food, false)}>
+              Gone
+            </button>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -73,7 +132,7 @@ export function KitchenPage({ inventory }: { inventory: InventoryState }) {
   const soon = here
     .flatMap(({ location, entries }) => entries.map((entry) => ({ ...entry, location })))
     .filter((entry) => isSoon(entry.date))
-    .sort((a, b) => a.date!.localeCompare(b.date!));
+    .sort((a, b) => a.date!.date.localeCompare(b.date!.date));
   const gone = shown.filter((food) => food.purchases.every(isGone));
   const nothingShown = here.every(({ entries }) => !entries.length) && !gone.length;
 
@@ -136,6 +195,7 @@ export function KitchenPage({ inventory }: { inventory: InventoryState }) {
               </div>
             </section>
           )}
+          {!search.trim() && place === 'all' && <StillHere inventory={inventory} />}
           {here.map(({ location, entries }) => {
             const rest = entries.filter((entry) => !isSoon(entry.date));
             return (

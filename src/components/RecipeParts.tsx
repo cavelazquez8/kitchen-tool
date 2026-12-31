@@ -1,6 +1,7 @@
 import { checkRecipe } from '../ai/recipe';
 import { shortAmount } from '../domain/foods';
 import type { InventoryState } from '../domain/types';
+import { canStandIn, canonicalIngredientName } from '../recipes/identity';
 import { matchRecipe } from '../recipes/matching';
 import type { Recipe } from '../recipes/types';
 
@@ -36,6 +37,11 @@ export function RecipeStatus({
   );
 }
 
+function isSwap(wanted: string, food: string): boolean {
+  const name = canonicalIngredientName(wanted);
+  return name !== food && canStandIn(name, food);
+}
+
 export function IngredientList({
   recipe,
   inventory,
@@ -53,10 +59,13 @@ export function IngredientList({
   const scaled = servings !== undefined && servings !== recipe.servings;
   return (
     <ul className="group ingredients">
-      {ingredients.map(({ ingredient, required, status, shortage }, index) => (
+      {ingredients.map(({ ingredient, required, status, shortage, food }, index) => (
         <li key={index} className="row">
           <span className="row-main">
             <span className="row-title">{ingredient.name}</span>
+            {food && isSwap(ingredient.name, food) && (
+              <span className="row-note">Using {food}</span>
+            )}
             {/* The author's own words stay visible next to anything worked out from them. */}
             {ingredient.original && (
               <span className="row-note">

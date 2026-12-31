@@ -14,13 +14,16 @@ import {
   shortAmount,
 } from '../domain/foods';
 import {
+  answerOpened,
   closeSession,
+  openedLevel,
   finishCooking,
   recipeUses,
   reopenSession,
   undoCooking,
   type FoodUse,
 } from '../domain/usage';
+import { isContainer } from '../domain/stock';
 import type { InventoryState, StockChange } from '../domain/types';
 import { uniqueRecipes } from '../recipes/localLibrary';
 import { PageHeader, Row } from './parts';
@@ -58,6 +61,25 @@ export function UpdatedPage({ inventory }: { inventory: InventoryState }) {
         <div className={`group ${receipt.undone ? 'undone' : ''}`}>
           {receipt.changes.map((change) => {
             const product = productOf(change);
+            if (change.opened)
+              return (
+                <div className="ask" key={change.batchId} role="group" aria-label={change.name}>
+                  <strong>{change.name}</strong>
+                  {!receipt.undone && (
+                    <div className="segments">
+                      {(['some', 'low', 'out'] as const).map((level) => (
+                        <button
+                          key={level}
+                          aria-pressed={openedLevel(inventory, change) === level}
+                          onClick={() => void act((state) => answerOpened(state, change, level))}
+                        >
+                          {{ some: 'Some left', low: 'Low', out: 'Out' }[level]}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
             return (
               <Row
                 key={change.batchId}
@@ -179,7 +201,14 @@ export function UsedPage({ inventory }: { inventory: InventoryState }) {
     const uses: FoodUse[] = [];
     for (const line of lines) {
       const amount = line.amount.trim() === '' ? null : Number(line.amount);
-      if (!line.all && (amount === null || !Number.isFinite(amount) || amount < 0)) {
+      const food = findFood(inventory, line.key);
+      // Part of a package has no number. Left blank, it's opened.
+      const open = food?.purchases.some((item) => !isGone(item) && isContainer(item.batch.unit));
+      if (
+        !line.all &&
+        !(amount === null && open) &&
+        (amount === null || !Number.isFinite(amount) || amount < 0)
+      ) {
         setError(`${line.name}: enter how much, or tick “All of it”.`);
         return;
       }

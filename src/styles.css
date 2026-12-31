@@ -434,6 +434,33 @@ button.row:focus-visible {
   margin-right: -6px;
   color: #636366;
 }
+.ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+}
+.ask + .ask,
+.row + .ask,
+.ask + .row {
+  border-top: 1px solid var(--line);
+}
+.ask > strong,
+.ask > .segments {
+  width: 100%;
+}
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.heading h2 {
+  margin-top: 0;
+}
+.heading .button.quiet {
+  color: var(--text-2);
+}
 .row.shopping {
   padding-right: 4px;
 }

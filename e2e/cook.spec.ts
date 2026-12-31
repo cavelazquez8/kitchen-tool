@@ -80,6 +80,45 @@ test('follows the recipe without the AI when nothing was said', async ({ page })
   expect((await amounts(page))[0]).toBe(10);
 });
 
+test('asks how much is left of what can’t be measured', async ({ page }) => {
+  const recipe = {
+    ...omelette,
+    ingredients: [
+      { name: 'Eggs', quantity: 4, unit: 'each' },
+      { name: 'Salsa', quantity: 0.5, unit: 'cup' },
+      { name: 'Soy sauce', quantity: 1, unit: 'tbsp' },
+    ],
+    steps: ['Scramble the eggs with soy sauce.', 'Top with salsa.'],
+  };
+  const state = kitchen(
+    [
+      ['Eggs', 12, 'each', 'fridge'],
+      ['Salsa', 1, 'jar', 'fridge'],
+      ['Soy sauce', 1, 'bottle', 'pantry'],
+    ],
+    { recipes: [recipe] },
+  );
+  await open(page, state, '#/recipe/omelette', false);
+  await expect(page.getByText('You have everything')).toBeVisible();
+  await page.getByRole('button', { name: 'Cook this' }).click();
+  await page.getByRole('button', { name: 'Done cooking' }).click();
+  const salsa = page.getByRole('group', { name: 'Salsa' });
+  await expect(salsa.getByRole('button', { name: 'Some left' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.getByText('Soy sauce')).toHaveCount(0);
+  await salsa.getByRole('button', { name: 'Low' }).click();
+  await expect.poll(async () => (await saved(page)).batches[1].level).toBe('low');
+  await salsa.getByRole('button', { name: 'Out' }).click();
+  await expect.poll(async () => (await saved(page)).batches[1].quantity).toBe(0);
+  await expectNoSidewaysScroll(page);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Update undone' })).toBeVisible();
+  expect(await amounts(page)).toEqual([12, 1, 1]);
+  expect((await saved(page)).batches[1].level).toBeUndefined();
+});
+
 test('works by hand when the computer is off', async ({ page }) => {
   await answerWith(page, ['Sure.', null]);
   await open(page, eggsAndButter(), '#/cook');

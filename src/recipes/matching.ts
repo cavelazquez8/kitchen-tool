@@ -3,7 +3,13 @@ import { convertQuantity } from '../domain/inventory';
 import type { Batch, InventoryState } from '../domain/types';
 import type { Recipe, RecipeIngredient, RecipeSelection } from './types';
 
-import { canonicalIngredientName, relatedIngredientNames, resolveIngredient } from './identity';
+import { isAssumed, isContainer } from '../domain/stock';
+import {
+  canonicalIngredientName,
+  canStandIn,
+  relatedIngredientNames,
+  resolveIngredient,
+} from './identity';
 
 export { canonicalIngredientName } from './identity';
 
@@ -24,6 +30,25 @@ function round(amount: number): number {
 /** An estimate counts as enough only with this much to spare. */
 const ROUGH_MARGIN = 1.25;
 
+const WATER = /^(?:(?:cold|warm|hot|boiling|ice) )?(?:water|ice)$/;
+
+function isLittle(quantity: number, unit: string): boolean {
+  if (/^(?:pinch|dash|handful)e?s?$/i.test(unit)) return true;
+  if (/^(?:clove|slice)s?$/i.test(unit)) return quantity <= 8;
+  const cups = converted(quantity, unit, 'cup');
+  if (cups !== null) return cups <= 1;
+  const grams = converted(quantity, unit, 'g');
+  if (grams !== null) return grams <= 230;
+  const cans = isContainer(unit) || converted(quantity, unit, 'each') !== null;
+  return cans && quantity <= 1;
+}
+
+/** Cooked rice is about three times the dry rice that went into the pot. */
+export function cookedRatio(wanted: string, food: string): number {
+  const cooked = /^(?:cooked|leftover) .*rice$/;
+  return cooked.test(canonicalIngredientName(wanted)) && !cooked.test(food) ? 3 : 1;
+}
+
 export interface MatchOptions {
   today?: string;
   excludeExpired?: boolean;
@@ -33,6 +58,8 @@ export interface MatchOptions {
 export interface IngredientMatch {
   ingredient: RecipeIngredient;
   status: 'available' | 'missing' | 'short' | 'check';
+  /** The food here that would be used. It may be a stand-in for the one named. */
+  food?: string;
   required: number | null;
   available: number | null;
   shortage: number | null;
@@ -58,7 +85,9 @@ interface Demand {
 interface InventoryIndex {
   byIngredient: Map<string, Batch[]>;
   resolve: (name: string) => string;
-  stapleProductIds: Set<string>;
+  /** The food by its own name, before any stand-in. */
+  own: (name: string) => string;
+  assumed: Set<string>;
   today: string;
 }
 
@@ -75,24 +104,52 @@ function indexInventory(inventory: InventoryState, options: MatchOptions): Inven
       canonicalIngredientName(product.ingredientName ?? product.name),
     ),
   );
-  const resolve = (name: string) => resolveIngredient(name, keys);
+  const own = (name: string) => resolveIngredient(name, keys);
   const byIngredient = new Map<string, Batch[]>();
-  const stapleProductIds = new Set<string>();
+  /** What the package says, for a recipe that names that very product. */
+  const byProduct = new Map<string, string[]>();
+  const assumed = new Set<string>();
   for (const batch of inventory.batches) {
     const product = products.get(batch.productId);
     if (!product) continue;
-    if (product.isStaple) stapleProductIds.add(product.id);
-    const key = resolve(product.ingredientName ?? product.name);
+    if (isAssumed(batch, product)) assumed.add(batch.id);
+    const key = own(product.ingredientName ?? product.name);
+    const label = canonicalIngredientName(product.name);
+    byProduct.set(label, [...(byProduct.get(label) ?? []), key]);
     const batches = byIngredient.get(key) ?? [];
     batches.push(batch);
     byIngredient.set(key, batches);
   }
-  return { byIngredient, resolve, stapleProductIds, today: options.today ?? localDate() };
+  const index = { byIngredient, resolve: own, own, assumed, today: options.today ?? localDate() };
+  const here = (key: string) => eligibleBatches(index, key, options).batches.length > 0;
+  const found = new Map<string, string>();
+  const find = (name: string) => {
+    const exact = own(name);
+    if (here(exact)) return exact;
+    const labelled = byProduct.get(canonicalIngredientName(name))?.find(here);
+    if (labelled) return labelled;
+    // “Oil or butter”: either will do.
+    for (const either of name.replace(/\([^)]*\)/g, '').split(/\s+or\s+|\s*\/\s*/i)) {
+      const key = own(either);
+      if (here(key)) return key;
+      const other = [...byIngredient.keys()].find((used) => canStandIn(key, used) && here(used));
+      if (other) return other;
+    }
+    return exact;
+  };
+  return {
+    ...index,
+    resolve: (name: string) => {
+      const known = found.get(name) ?? find(name);
+      found.set(name, known);
+      return known;
+    },
+  };
 }
 
 function demandsFor(
   selections: readonly RecipeSelection[],
-  resolve: (name: string) => string,
+  own: (name: string) => string,
 ): {
   demands: Demand[];
   warnings: string[];
@@ -114,13 +171,18 @@ function demandsFor(
         (validTarget && recipe.servings === null) || (servings !== undefined && !validTarget);
       const ingredient = {
         ...raw,
+        // “5 garlic cloves” counts cloves, not heads.
+        unit:
+          /\bgarlic cloves?\b/i.test(raw.name) && converted(1, raw.unit, 'each') === 1
+            ? 'clove'
+            : raw.unit,
         quantity: raw.quantity === null || cannotScale ? null : round(raw.quantity * scale),
       };
       // By the food in the kitchen, so “bun” and “buns” never count the same ones twice.
-      const key = resolve(raw.name);
+      const key = own(raw.name);
       const existing = demands.find(
         (demand) =>
-          resolve(demand.ingredient.name) === key &&
+          own(demand.ingredient.name) === key &&
           (demand.ingredient.unit === ingredient.unit ||
             converted(1, ingredient.unit, demand.ingredient.unit) !== null),
       );
@@ -146,9 +208,7 @@ function eligibleBatches(
 ): { batches: Batch[]; expired: boolean } {
   let expired = false;
   const batches = (index.byIngredient.get(name) ?? []).filter((batch) => {
-    const assumedStocked =
-      index.stapleProductIds.has(batch.productId) &&
-      (batch.stapleStatus ?? 'stocked') === 'stocked';
+    const assumedStocked = index.assumed.has(batch.id);
     if (batch.stapleStatus === 'empty' || (batch.quantity === 0 && !assumedStocked)) return false;
     if (batch.expiresOn && batch.expiresOn < index.today && options.excludeExpired !== false) {
       expired = true;
@@ -164,10 +224,43 @@ function compareDemand(
   index: InventoryIndex,
   options: MatchOptions,
 ): IngredientMatch {
+  const { ingredient } = demand;
+  const ratio = cookedRatio(ingredient.name, index.resolve(ingredient.name));
+  const quantity = ingredient.quantity;
+  if (ratio === 1 || quantity === null) return compareStock(demand, demands, index, options);
+  const dry = { ...demand, ingredient: { ...ingredient, quantity: quantity / ratio } };
+  const match = compareStock(
+    dry,
+    demands.map((other) => (other === demand ? dry : other)),
+    index,
+    options,
+  );
+  return {
+    ...match,
+    ingredient,
+    required: quantity,
+    available: match.available === null ? null : round(match.available * ratio),
+    shortage: match.shortage === null ? null : round(match.shortage * ratio),
+  };
+}
+
+function compareStock(
+  demand: Demand,
+  demands: readonly Demand[],
+  index: InventoryIndex,
+  options: MatchOptions,
+): IngredientMatch {
   const { ingredient, recipeIds } = demand;
   const food = index.resolve(ingredient.name);
   const { batches, expired } = eligibleBatches(index, food, options);
-  const base = { ingredient, recipeIds, required: ingredient.quantity };
+  const base = {
+    ingredient,
+    recipeIds,
+    required: ingredient.quantity,
+    ...(batches.length ? { food } : {}),
+  };
+  if (WATER.test(canonicalIngredientName(ingredient.name)))
+    return { ...base, status: 'available', available: null, shortage: 0 };
   if (batches.length === 0) {
     const related = relatedIngredientNames(ingredient.name).filter(
       (name) => eligibleBatches(index, name, options).batches.length > 0,
@@ -188,11 +281,7 @@ function compareDemand(
       ...(expired ? { reason: 'Only past-date stock is recorded. Check it before using.' } : {}),
     };
   }
-  const stockedStaple = batches.some(
-    (batch) =>
-      index.stapleProductIds.has(batch.productId) &&
-      (batch.stapleStatus ?? 'stocked') === 'stocked',
-  );
+  const stockedStaple = batches.some((batch) => index.assumed.has(batch.id));
   if (stockedStaple)
     return {
       ...base,
@@ -214,7 +303,13 @@ function compareDemand(
         roughly += approximate(ingredient.name, batch.quantity, batch.unit, ingredient.unit) ?? 0;
     } else available += value;
   }
-  available = round(available);
+  // “Yellow onion” and “onion” can both mean the same one. What an earlier line needs is spoken for.
+  for (const other of demands.slice(0, demands.indexOf(demand))) {
+    if (index.resolve(other.ingredient.name) !== food || other.ingredient.quantity === null)
+      continue;
+    available -= converted(other.ingredient.quantity, other.ingredient.unit, ingredient.unit) ?? 0;
+  }
+  available = round(Math.max(0, available));
   if (ingredient.quantity === null)
     return {
       ...base,
@@ -230,6 +325,15 @@ function compareDemand(
     (other) => other !== demand && index.resolve(other.ingredient.name) === food,
   );
   if (onlyNeed && available + roughly >= ingredient.quantity * ROUGH_MARGIN)
+    return { ...base, status: 'available', available: null, shortage: 0 };
+  // A spoonful, a few slices: any package that isn't nearly gone has that much.
+  if (
+    onlyNeed &&
+    isLittle(ingredient.quantity, ingredient.unit) &&
+    batches.some(
+      (batch) => isContainer(batch.unit) && batch.level !== 'low' && batch.stapleStatus !== 'low',
+    )
+  )
     return { ...base, status: 'available', available: null, shortage: 0 };
   if (unknown)
     return {
@@ -260,7 +364,7 @@ function matchIndexedRecipe(
   index: InventoryIndex,
   options: MatchOptions & { servings?: number },
 ): RecipeMatch {
-  const { demands, warnings } = demandsFor([{ recipe, servings: options.servings }], index.resolve);
+  const { demands, warnings } = demandsFor([{ recipe, servings: options.servings }], index.own);
   const ingredients = demands.map((demand) => compareDemand(demand, demands, index, options));
   const missingCount = ingredients.filter(
     (item) => item.status === 'missing' || item.status === 'short',
@@ -330,6 +434,8 @@ export interface ShoppingRequirement {
   available: number | null;
   status: 'missing' | 'check';
   recipeIds: string[];
+  /** Some of it is in the kitchen, whether or not that is enough. */
+  here?: boolean;
   reason?: string;
 }
 export interface ShoppingListResult {
@@ -344,7 +450,7 @@ export function buildShoppingList(
   options: MatchOptions = {},
 ): ShoppingListResult {
   const index = indexInventory(inventory, options);
-  const { demands, warnings } = demandsFor(selections, index.resolve);
+  const { demands, warnings } = demandsFor(selections, index.own);
   const items: ShoppingRequirement[] = [];
   for (const demand of demands) {
     const match = compareDemand(demand, demands, index, options);
@@ -358,6 +464,7 @@ export function buildShoppingList(
       available: match.available,
       status: match.status === 'check' || match.shortage === null ? 'check' : 'missing',
       recipeIds: demand.recipeIds,
+      ...(match.food === undefined ? {} : { here: true }),
       ...(match.reason ? { reason: match.reason } : {}),
     });
   }

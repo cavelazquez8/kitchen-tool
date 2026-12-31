@@ -1,6 +1,6 @@
 import { buildShoppingList } from '../recipes/matching';
 import type { Recipe } from '../recipes/types';
-import { findFood, foodKey, groupFoods, isGone, canConvert } from './foods';
+import { foodKey, groupFoods, canConvert, levelOf } from './foods';
 import { convertQuantity } from './inventory';
 import type { InventoryState, ShoppingItem } from './types';
 
@@ -48,7 +48,7 @@ function forRecipes(state: InventoryState): InventoryState {
     const key = foodKey(state, item.name);
     if (kept.some((row) => foodKey(state, row.name) === key)) continue;
     // The food is here; only the amount could not be compared.
-    if (item.status === 'check' && item.available !== 0 && findHere(state, item.name)) continue;
+    if (item.status === 'check' && item.here) continue;
     needed.push({
       id: `${FROM_RECIPE}${item.id}`,
       name: item.name,
@@ -59,10 +59,6 @@ function forRecipes(state: InventoryState): InventoryState {
     });
   }
   return { ...state, shoppingList: [...kept, ...needed] };
-}
-
-function findHere(state: InventoryState, name: string): boolean {
-  return !!findFood(state, name)?.purchases.some((purchase) => !isGone(purchase));
 }
 
 export function shopForRecipe(
@@ -84,7 +80,7 @@ export function stopShoppingFor(state: InventoryState, recipeId: string): Invent
   });
 }
 
-/** Foods with nothing left that are not on the list yet, most recently bought first. */
+/** Foods low or with nothing left that are not on the list yet, most recently bought first. */
 export function ranOut(state: InventoryState): string[] {
   const listed = new Set((state.shoppingList ?? []).map((row) => foodKey(state, row.name)));
   const bought = (food: { purchases: { batch: { purchasedOn: string } }[] }) =>
@@ -93,7 +89,12 @@ export function ranOut(state: InventoryState): string[] {
       .sort()
       .at(-1)!;
   return groupFoods(state)
-    .filter((food) => food.purchases.every(isGone) && !listed.has(food.key))
+    .filter(
+      (food) =>
+        !listed.has(food.key) &&
+        !/\b(?:cooked|leftovers?)\b/i.test(food.name) &&
+        food.purchases.every((item) => ['low', 'out'].includes(levelOf(item))),
+    )
     .sort((a, b) => bought(b).localeCompare(bought(a)))
     .map((food) => food.name);
 }
